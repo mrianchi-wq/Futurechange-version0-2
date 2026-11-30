@@ -17,12 +17,12 @@
 - Workspace and organization onboarding, invitations, memberships, individual-owned private resources, and explicit data-access grants.
 - Applicant-controlled, versioned advance-automation permissions with pause/revoke controls.
 - Read-only job matching against approved and recently verified job sources.
-- PostgreSQL migrations `001`–`015`, including restricted runtime-role setup, RLS policies, private resources, and Owner identity challenges.
+- PostgreSQL migrations `001`–`016`, including restricted runtime-role setup, RLS policies, private resources, Owner identity challenges, and verified-email invitation enforcement.
 - Automated API tests and PostgreSQL integration tests are present.
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `337a03e9690890f35a30c4128d604e7cc8b0354a`: workspace type checks, API tests, API/web builds, all 15 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, email-bound invitation acceptance, revoked invitations, and rejection of manager acceptance on another person's behalf. CI verifies only the disposable test environment, not a production database or deployment.
+**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `337a03e9690890f35a30c4128d604e7cc8b0354a`: workspace type checks, API tests, API/web builds, all 15 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, email-bound invitation acceptance, revoked invitations, and rejection of manager acceptance on another person's behalf. Migration 016 and the account email-verification workflow were added afterward and are awaiting CI verification. CI verifies only the disposable test environment, not a production database or deployment.
 
 ## First verification corrections applied on this branch
 
@@ -33,11 +33,13 @@ Presence in source is not equivalent to production readiness. No persistent prod
 5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
 7. Migration 015 binds invitation acceptance to the matching verified account email and invitation revocation to an active workspace manager; integration tests reject managers accepting invitations on behalf of recipients.
+8. Migration 016 adds a hashed, expiring account-email verification challenge; new authenticated request/confirm endpoints verify ordinary account email ownership, and invitation acceptance now rejects unverified accounts.
 
 ## Security and product review queue
 
 The following items remain for focused review; they are not yet confirmed vulnerabilities.
 
+- Add frontend account-email verification status and prompts so users can complete the new verification flow without calling API endpoints manually.
 - Continue expanding PostgreSQL tests for pooled transaction-context cleanup and additional malformed/expired token edge cases.
 - Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
 - Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
