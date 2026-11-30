@@ -405,13 +405,14 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(resourceRes.statusCode, 201);
       const resourceId = resourceRes.json().resource.id as string;
 
-      // Without a grant, Agency A is denied both via API and via RLS SQL
+      // Without a grant, RLS hides the resource entirely; the API returns
+      // 404 rather than disclosing that another individual's resource exists.
       const deniedBeforeGrant = await app.inject({
         method: "GET",
         url: `/private-resources/${resourceId}?organizationId=${orgA.id}&purpose=Consider%20for%20Staff%20Role`,
         headers: { cookie: `fc_session=${sessionTokens[agencyA.id]}` }
       });
-      assert.equal(deniedBeforeGrant.statusCode, 403);
+      assert.equal(deniedBeforeGrant.statusCode, 404);
 
       const rlsBeforeGrant = await withUserTransaction(appPool, agencyA.id, async client => {
         const res = await client.query("SELECT id FROM individual_private_resources WHERE id = $1", [resourceId]);
