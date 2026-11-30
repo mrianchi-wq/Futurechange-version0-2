@@ -148,8 +148,6 @@ export default function App() {
     setApiOnline(true);
     if (authenticatedUser.role === "master_owner") {
       navigateTo("owner-admin");
-    } else if (!authenticatedUser.emailVerified) {
-      navigateTo("auth");
     } else if (view === "auth" || view === "landing") {
       navigateTo("individual");
     }
@@ -338,6 +336,14 @@ export default function App() {
             </header>
 
             <main className="app-main-canvas">
+              {user && !user.emailVerified && (
+                <div className="dev-status-banner" role="status">
+                  <strong>Email not verified.</strong> You can continue using your career workspace, but you must verify this email address before accepting organization invitations.
+                  <button type="button" className="btn-secondary-sm top-gap" onClick={() => navigateTo("auth")}>
+                    Verify email
+                  </button>
+                </div>
+              )}
               <div className="view-transition-frame" key={view}>
                 {view === "auth" && (
                   <AuthOnboardingView
