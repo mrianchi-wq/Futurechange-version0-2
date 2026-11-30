@@ -91,12 +91,12 @@ async function createRuntimeUserUrl(adminPool: Pool, adminUrl: string): Promise<
 }
 
 async function ensureSchema(adminPool: Pool): Promise<void> {
-  const check = await adminPool.query<{ tbl: string | null }>(
-    "SELECT to_regclass('public.owner_identity_challenges')::text AS tbl"
+  const tracking = await adminPool.query<{ table_name: string | null }>(
+    "SELECT to_regclass('public.schema_migrations')::text AS table_name"
   );
   const dbDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../database");
 
-  if (!check.rows[0]?.tbl) {
+  if (!tracking.rows[0]?.table_name) {
     for (const filename of MIGRATIONS) {
       const sql = await readFile(path.join(dbDir, filename), "utf8");
       await adminPool.query(sql);
@@ -104,12 +104,16 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
     return;
   }
 
-  const latest = await adminPool.query(
-    "SELECT 1 FROM public.schema_migrations WHERE version = '016_verified_email_required_for_invitations' LIMIT 1"
+  const applied = await adminPool.query<{ version: string }>(
+    "SELECT version FROM public.schema_migrations"
   );
-  if (!latest.rowCount) {
-    const sql = await readFile(path.join(dbDir, "016_verified_email_required_for_invitations.sql"), "utf8");
+  const appliedVersions = new Set(applied.rows.map(row => row.version));
+  for (const filename of MIGRATIONS) {
+    const version = filename.replace(/\\.sql$/, "");
+    if (appliedVersions.has(version)) continue;
+    const sql = await readFile(path.join(dbDir, filename), "utf8");
     await adminPool.query(sql);
+    appliedVersions.add(version);
   }
 }
 
