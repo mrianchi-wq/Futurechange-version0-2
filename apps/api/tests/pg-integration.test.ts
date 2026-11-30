@@ -440,6 +440,21 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         [orgA.workspaceId, adminUser.id, memberUser.id]
       );
 
+      const managerAcceptanceAttempt = await adminPool.query<{ id: string }>(
+        `INSERT INTO workspace_invitations
+          (workspace_id, invited_email, invited_role, invited_by_user_id, token_hash, expires_at)
+         VALUES ($1, 'not.the.manager@example.com', 'member', $2, $3, now() + interval '7 days')
+         RETURNING id`,
+        [orgA.workspaceId, agencyA.id, randomBytes(32).toString("hex")]
+      );
+      await assert.rejects(
+        () => withUserTransaction(appPool, adminUser.id, client =>
+          client.query("UPDATE workspace_invitations SET accepted_at = now() WHERE id = $1", [managerAcceptanceAttempt.rows[0].id])
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "a workspace manager must not accept an invitation on behalf of its email recipient"
+      );
+
       await assert.rejects(
         () => withUserTransaction(appPool, adminUser.id, client =>
           client.query(
