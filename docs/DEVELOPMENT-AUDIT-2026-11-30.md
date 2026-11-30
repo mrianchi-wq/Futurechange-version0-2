@@ -38,7 +38,7 @@ Presence in source is not equivalent to production readiness. No persistent prod
 
 The following items remain for focused review; they are not yet confirmed vulnerabilities.
 
-- Expand PostgreSQL negative tests for wrong-purpose/expired/revoked private-resource grants, invitation acceptance edge cases, and pooled transaction-context cleanup.
+- Expand PostgreSQL negative tests for expired private-resource grants and pooled transaction-context cleanup.
 - Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
 - Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
 - Replace process-local rate limiting with a shared store before horizontal scaling.
