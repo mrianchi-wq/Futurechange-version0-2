@@ -605,7 +605,7 @@ export async function registerAuthRoutes(
       setSessionCookie(reply, sessionToken!);
       clearOwnerActionCookie(reply);
       return reply.code(201).send({
-        user: { id: userId!, email, displayName, role: null }
+        user: { id: userId!, email, displayName, role: null, emailVerified: false }
       });
     }
   );
@@ -2634,7 +2634,7 @@ export async function registerAuthRoutes(
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
       return reply.send({
-        user: { id: user.id, email: user.email, displayName: user.display_name, role: user.role }
+        user: { id: user.id, email: user.email, displayName: user.display_name, role: user.role, emailVerified: Boolean(user.email_verified_at) }
       });
     }
   );
