@@ -22,16 +22,17 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `bef9cccb5448d67e4af474911276425b63fbbf83`: workspace type checks, API tests, API/web builds, all 15 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. The integration suite includes platform-role escalation attempts, agency-admin role/invitation restrictions, and final-active-owner protection. This verifies the CI test environment only; it is not a production database or deployment verification.
+**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `bef9cccb5448d67e4af474911276425b63fbbf83`: workspace type checks, API tests, API/web builds, all 14 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. This verified the platform-role and agency membership protections introduced in migration 014. Migration 015 and the expanded invitation lifecycle tests were added afterward and are awaiting their own CI result. CI verifies only the disposable test environment, not a production database or deployment.
 
 ## First verification corrections applied on this branch
 
 1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
-2. The PostgreSQL CI migration loop now applies additive migrations `011` through `014`, including the platform and membership role-boundary controls.
-3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 014 tracking records, and a non-login restricted runtime role.
+2. The PostgreSQL CI migration loop now applies additive migrations `011` through `015`, including platform, membership, and invitation actor controls.
+3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 015 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
 5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
+7. Migration 015 binds invitation acceptance to the matching verified account email and invitation revocation to an active workspace manager; integration tests reject managers accepting invitations on behalf of recipients.
 
 ## Security and product review queue
 
