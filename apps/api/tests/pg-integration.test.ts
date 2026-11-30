@@ -103,7 +103,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   }
 
   const latest = await adminPool.query(
-    "SELECT 1 FROM public.schema_migrations WHERE version = '014_platform_and_membership_role_boundaries' LIMIT 1"
+    "SELECT 1 FROM public.schema_migrations WHERE version = '015_workspace_invitation_actor_enforcement' LIMIT 1"
   );
   if (!latest.rowCount) {
     const sql = await readFile(path.join(dbDir, "014_platform_and_membership_role_boundaries.sql"), "utf8");
