@@ -30,6 +30,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.schema_migrations
     WHERE version = '012_workspace_rls_creator_bootstrap'
+       OR version = '013_private_resource_grant_column_qualification'
   ) THEN
     RAISE EXCEPTION 'Workspace RLS creator bootstrap migration 012 is not recorded';
   END IF;
