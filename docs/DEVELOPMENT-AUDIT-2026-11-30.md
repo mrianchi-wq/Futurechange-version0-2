@@ -27,8 +27,8 @@ Presence in source is not equivalent to production readiness. No persistent prod
 ## First verification corrections applied on this branch
 
 1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
-2. The PostgreSQL CI migration loop now applies additive migrations `011` through `015`, including platform, membership, and invitation actor controls.
-3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 015 tracking records, and a non-login restricted runtime role.
+2. The PostgreSQL CI migration loop now applies additive migrations `011` through `016`, including platform, membership, invitation actor, and verified-email controls.
+3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 016 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
 5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
