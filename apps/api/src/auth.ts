@@ -585,7 +585,7 @@ export async function registerAuthRoutes(
           [`${displayName} Personal Workspace`, userId]
         );
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'auth.registered', 'user', $1, 'success', jsonb_build_object('accountIntent', $2))",
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'auth.registered', 'user', $1, 'success', jsonb_build_object('accountIntent', $2::text))",
           [userId, accountType]
         );
         sessionToken = await createSession(client, userId, request.headers["user-agent"]);
@@ -1192,7 +1192,7 @@ export async function registerAuthRoutes(
           [owner.id, digest(sessionToken), digest(grantToken), request.body.scope]
         );
         await grantClient.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.security_pin.verified', 'user', $1, 'success', jsonb_build_object('scope', $2))",
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.security_pin.verified', 'user', $1, 'success', jsonb_build_object('scope', $2::text))",
           [owner.id, request.body.scope]
         );
         await grantClient.query("COMMIT");
@@ -1925,7 +1925,7 @@ export async function registerAuthRoutes(
           );
         }
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_requested', 'user', $1, 'success', jsonb_build_object('channel', $2))",
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_requested', 'user', $1, 'success', jsonb_build_object('channel', $2::text))",
           [owner.id, targetChannel]
         );
         await client.query("COMMIT");
@@ -2058,7 +2058,7 @@ export async function registerAuthRoutes(
           [challenge.id]
         );
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_completed', 'user', $1, 'success', jsonb_build_object('channel', $2))",
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_completed', 'user', $1, 'success', jsonb_build_object('channel', $2::text))",
           [owner.id, challenge.target_channel]
         );
         await client.query("COMMIT");
