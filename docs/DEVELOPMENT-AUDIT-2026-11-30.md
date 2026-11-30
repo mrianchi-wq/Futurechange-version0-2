@@ -22,6 +22,8 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
+**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `859b3d3afca5478b970680f86451fdbaf05542fa`: workspace type checks, API tests, API/web builds, all 13 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. This verifies the CI test environment only; it is not a production database or deployment verification.
+
 ## First verification corrections applied on this branch
 
 1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
