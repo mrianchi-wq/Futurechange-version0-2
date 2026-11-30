@@ -36,6 +36,7 @@ export default function AuthOnboardingView({
 
   // Invitation acceptance state
   const [inviteToken, setInviteToken] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
 
   // Post-login onboarding state
   const [workspaces, setWorkspaces] = useState<ApiWorkspace[]>([]);
@@ -109,6 +110,54 @@ export default function AuthOnboardingView({
       }
       await onAuthenticated(regRes.data.user);
       setStatusMessage("Account and personal workspace created.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRequestEmailVerification() {
+    setBusy(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await apiRequest<{ sent: boolean; alreadyVerified?: boolean }>(
+        "/auth/email-verification/request",
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        setErrorMessage(res.error ?? "Could not send the verification code.");
+        return;
+      }
+      setStatusMessage(res.data?.alreadyVerified
+        ? "Your email is already verified."
+        : "A verification code was sent to your account email address.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmEmailVerification(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await apiRequest<{ verified: boolean }>(
+        "/auth/email-verification/confirm",
+        { body: { code: verificationCode.trim() } }
+      );
+      if (!res.ok || !res.data?.verified) {
+        setErrorMessage(res.error ?? "Email verification failed.");
+        return;
+      }
+      setVerificationCode("");
+      const meRes = await apiRequest<{ user: ApiSessionUser }>("/auth/me");
+      if (!meRes.ok || !meRes.data?.user) {
+        setErrorMessage("Email verified, but session refresh failed. Please sign in again.");
+        return;
+      }
+      await onAuthenticated(meRes.data.user);
+      setStatusMessage("Email address verified successfully.");
     } finally {
       setBusy(false);
     }
@@ -317,6 +366,46 @@ export default function AuthOnboardingView({
             <p className="muted-text">
               Choose your workflow below or provision an organization workspace if you represent an agency or employer.
             </p>
+            {!user.emailVerified && (
+              <div className="dev-status-banner" role="status">
+                <strong>Email verification required</strong>
+                <p>
+                  Verify control of {user.email} before accepting a workspace invitation.
+                  We will send a short-lived code to this address.
+                </p>
+                <div className="action-row">
+                  <button
+                    type="button"
+                    className="btn-primary-blue"
+                    disabled={busy}
+                    onClick={handleRequestEmailVerification}
+                  >
+                    {busy ? "Please wait..." : "Send verification code"}
+                  </button>
+                </div>
+                <form className="form-stack top-gap" onSubmit={handleConfirmEmailVerification}>
+                  <div className="field-group">
+                    <label htmlFor="account-email-verification-code">Six-digit email verification code</label>
+                    <input
+                      id="account-email-verification-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      minLength={6}
+                      maxLength={6}
+                      required
+                      value={verificationCode}
+                      onChange={event => setVerificationCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                    />
+                  </div>
+                  <button type="submit" className="btn-primary-gold" disabled={busy || verificationCode.length !== 6}>
+                    {busy ? "Verifying..." : "Verify email address"}
+                  </button>
+                </form>
+              </div>
+            )}
+
             <div className="workspace-list">
               {workspaces.length === 0 ? (
                 <p className="muted-text">No workspaces loaded yet.</p>
