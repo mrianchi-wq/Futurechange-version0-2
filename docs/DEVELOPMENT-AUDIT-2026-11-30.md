@@ -22,7 +22,7 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `859b3d3afca5478b970680f86451fdbaf05542fa`: workspace type checks, API tests, API/web builds, all 13 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. This verifies the CI test environment only; it is not a production database or deployment verification.
+**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `bef9cccb5448d67e4af474911276425b63fbbf83`: workspace type checks, API tests, API/web builds, all 14 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. The integration suite includes platform-role escalation attempts, agency-admin role/invitation restrictions, and final-active-owner protection. This verifies the CI test environment only; it is not a production database or deployment verification.
 
 ## First verification corrections applied on this branch
 
@@ -30,6 +30,7 @@ Presence in source is not equivalent to production readiness. No persistent prod
 2. The PostgreSQL CI migration loop now applies additive migrations `011` through `014`, including the platform and membership role-boundary controls.
 3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 014 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
+6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
 5. PostgreSQL integration tests now verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 
 ## Security and product review queue
