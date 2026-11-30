@@ -13,6 +13,8 @@ FutureChange is an AI Career & Recruitment Technology platform for individuals, 
 - Database migrations `001`–`011` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
 - **Not production-ready:** no persistent database, hosting, cloud resource, or deployment is configured. CI verification does not mean a production environment exists or has been security-reviewed.
 
+See [the current v0.2 development audit](docs/DEVELOPMENT-AUDIT-2026-11-30.md) for the baseline, verification corrections, and remaining security/product review queue.
+
 ## Applicant Job Application Agent
 
 The applicant may grant advance permission within explicit job filters, approved sources, a profile version, expiry, and daily/weekly limits. Permission can be paused or revoked. The current product supports permission management and read-only matching only; it does **not** submit applications automatically yet.
