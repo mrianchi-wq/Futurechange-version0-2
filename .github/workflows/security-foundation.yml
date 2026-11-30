@@ -65,7 +65,7 @@ jobs:
         env:
           PGPASSWORD: futurechange_test_only
         run: |
-          for migration in database/001_initial_foundation.sql database/002_security_foundation.sql database/003_owner_security_pin.sql database/004_owner_action_grants.sql database/005_workspace_invitations.sql database/006_job_application_foundation.sql database/007_job_matching_catalog.sql database/008_owner_password_recovery.sql database/009_database_security_and_rls.sql database/010_private_resources_and_cleanup.sql database/011_owner_identity_management.sql database/012_workspace_rls_creator_bootstrap.sql database/013_private_resource_grant_column_qualification.sql database/014_platform_and_membership_role_boundaries.sql; do
+          for migration in database/001_initial_foundation.sql database/002_security_foundation.sql database/003_owner_security_pin.sql database/004_owner_action_grants.sql database/005_workspace_invitations.sql database/006_job_application_foundation.sql database/007_job_matching_catalog.sql database/008_owner_password_recovery.sql database/009_database_security_and_rls.sql database/010_private_resources_and_cleanup.sql database/011_owner_identity_management.sql database/012_workspace_rls_creator_bootstrap.sql database/013_private_resource_grant_column_qualification.sql database/014_platform_and_membership_role_boundaries.sql database/015_workspace_invitation_actor_enforcement.sql; do
             psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 -f "$migration"
           done
       - name: Assert security, RLS, Owner identity, and job application schema
