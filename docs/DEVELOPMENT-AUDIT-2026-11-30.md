@@ -27,17 +27,17 @@ Presence in source is not equivalent to production readiness. No persistent prod
 ## First verification corrections applied on this branch
 
 1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
-2. The PostgreSQL CI migration loop now applies migrations `011_owner_identity_management.sql`, `012_workspace_rls_creator_bootstrap.sql`, and `013_private_resource_grant_column_qualification.sql`.
-3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011, 012, and 013 tracking records, and a non-login restricted runtime role.
+2. The PostgreSQL CI migration loop now applies additive migrations `011` through `014`, including the platform and membership role-boundary controls.
+3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 014 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
 5. PostgreSQL integration tests now verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 
 ## Security and product review queue
 
-These items are findings for focused review; they are not yet confirmed vulnerabilities and have not been changed by this audit.
+The following items remain for focused review; they are not yet confirmed vulnerabilities.
 
 - Review database grants and RLS policies for platform-role changes and workspace membership role escalation. Database-level rules should preserve the same owner/admin limits as the API.
-- Expand PostgreSQL negative tests for two-tenant isolation, private-resource grants, wrong-purpose/expired/revoked grants, role escalation attempts, and pooled transaction-context cleanup.
+- Expand PostgreSQL negative tests for wrong-purpose/expired/revoked private-resource grants, invitation acceptance edge cases, and pooled transaction-context cleanup.
 - Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
 - Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
 - Replace process-local rate limiting with a shared store before horizontal scaling.
