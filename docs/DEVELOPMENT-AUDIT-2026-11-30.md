@@ -22,7 +22,7 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `337a03e9690890f35a30c4128d604e7cc8b0354a`: workspace type checks, API tests, API/web builds, all 15 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, email-bound invitation acceptance, revoked invitations, and rejection of manager acceptance on another person's behalf. Migration 016 and the account email-verification workflow were added afterward and are awaiting CI verification. CI verifies only the disposable test environment, not a production database or deployment.
+**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `9b0c305de8996ef89e427f73bb5cdcbdce3268c4`: workspace type checks, API tests, API/web builds, all 16 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, invitation acceptance/revocation, and email verification before invitation acceptance using a test delivery provider. CI verifies only the disposable test environment, not a production database or deployment.
 
 ## First verification corrections applied on this branch
 
@@ -33,7 +33,7 @@ Presence in source is not equivalent to production readiness. No persistent prod
 5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
 7. Migration 015 binds invitation acceptance to the matching verified account email and invitation revocation to an active workspace manager; integration tests reject managers accepting invitations on behalf of recipients.
-8. Migration 016 adds a hashed, expiring account-email verification challenge; new authenticated request/confirm endpoints verify ordinary account email ownership, and invitation acceptance now rejects unverified accounts.
+8. Migration 016 adds a hashed, expiring account-email verification challenge; authenticated request/confirm endpoints verify ordinary account email ownership, and invitation acceptance rejects unverified accounts. The integration test exercises code delivery and confirmation through a test provider.
 
 ## Security and product review queue
 
