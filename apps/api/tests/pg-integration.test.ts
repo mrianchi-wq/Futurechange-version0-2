@@ -109,7 +109,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   const appliedVersions = new Set(applied.rows.map(row => row.version));
   for (const filename of MIGRATIONS) {
-    const version = filename.replace(/\\.sql$/, "");
+    const version = filename.slice(0, -4);
     if (appliedVersions.has(version)) continue;
     const sql = await readFile(path.join(dbDir, filename), "utf8");
     await adminPool.query(sql);
