@@ -108,7 +108,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
     "SELECT 1 FROM public.schema_migrations WHERE version = '016_verified_email_required_for_invitations' LIMIT 1"
   );
   if (!latest.rowCount) {
-    const sql = await readFile(path.join(dbDir, "015_workspace_invitation_actor_enforcement.sql"), "utf8");
+    const sql = await readFile(path.join(dbDir, "016_verified_email_required_for_invitations.sql"), "utf8");
     await adminPool.query(sql);
   }
 }
