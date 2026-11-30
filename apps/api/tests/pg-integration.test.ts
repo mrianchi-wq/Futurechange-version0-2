@@ -33,7 +33,8 @@ const MIGRATIONS = [
   "010_private_resources_and_cleanup.sql",
   "011_owner_identity_management.sql",
   "012_workspace_rls_creator_bootstrap.sql",
-  "013_private_resource_grant_column_qualification.sql"
+  "013_private_resource_grant_column_qualification.sql",
+  "014_platform_and_membership_role_boundaries.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -90,11 +91,21 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   const check = await adminPool.query<{ tbl: string | null }>(
     "SELECT to_regclass('public.owner_identity_challenges')::text AS tbl"
   );
-  if (check.rows[0]?.tbl) return;
-
   const dbDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../database");
-  for (const filename of MIGRATIONS) {
-    const sql = await readFile(path.join(dbDir, filename), "utf8");
+
+  if (!check.rows[0]?.tbl) {
+    for (const filename of MIGRATIONS) {
+      const sql = await readFile(path.join(dbDir, filename), "utf8");
+      await adminPool.query(sql);
+    }
+    return;
+  }
+
+  const latest = await adminPool.query(
+    "SELECT 1 FROM public.schema_migrations WHERE version = '014_platform_and_membership_role_boundaries' LIMIT 1"
+  );
+  if (!latest.rowCount) {
+    const sql = await readFile(path.join(dbDir, "014_platform_and_membership_role_boundaries.sql"), "utf8");
     await adminPool.query(sql);
   }
 }
