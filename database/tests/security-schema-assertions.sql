@@ -8,6 +8,7 @@ BEGIN
      OR to_regclass('public.owner_security_credentials') IS NULL
      OR to_regclass('public.owner_action_grants') IS NULL
      OR to_regclass('public.owner_password_recovery_codes') IS NULL
+     OR to_regclass('public.owner_identity_challenges') IS NULL
      OR to_regclass('public.workspace_invitations') IS NULL
      OR to_regclass('public.applicant_automation_permissions') IS NULL
      OR to_regclass('public.job_application_records') IS NULL
@@ -17,6 +18,29 @@ BEGIN
      OR to_regclass('public.individual_private_resources') IS NULL
      OR to_regclass('public.schema_migrations') IS NULL THEN
     RAISE EXCEPTION 'One or more FutureChange security/application tables are missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations
+    WHERE version = '011_owner_identity_management'
+  ) THEN
+    RAISE EXCEPTION 'Owner identity management migration 011 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'app_users'
+       AND column_name = 'phone_number'
+  ) OR NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'app_users'
+       AND column_name = 'phone_verified_at'
+  ) THEN
+    RAISE EXCEPTION 'Master Owner verified phone identity columns are missing';
   END IF;
 
   IF NOT EXISTS (
@@ -48,8 +72,11 @@ BEGIN
     WHERE rolname = 'futurechange_app'
       AND rolsuper = false
       AND rolbypassrls = false
+      AND rolcreaterole = false
+      AND rolcreatedb = false
+      AND rolcanlogin = false
   ) THEN
-    RAISE EXCEPTION 'Restricted runtime role futurechange_app is missing or overly privileged';
+    RAISE EXCEPTION 'Restricted non-login runtime role futurechange_app is missing or overly privileged';
   END IF;
 
   IF EXISTS (
@@ -69,4 +96,3 @@ BEGIN
   END IF;
 END;
 $$;
-
