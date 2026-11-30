@@ -314,6 +314,32 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
 
     const app = await buildApiApp(appPool);
     try {
+      // Verify the restricted runtime role can create an organization workspace
+      // through the same transaction-local RLS context used by the API.
+      const rlsBootstrapProbe = await withUserTransaction(appPool, agencyA.id, async client => {
+        const organization = await client.query<{ id: string }>(
+          "INSERT INTO organizations (name, organization_type, created_by_user_id) VALUES ('RLS Probe Agency', 'agency', $1) RETURNING id",
+          [agencyA.id]
+        );
+        const organizationId = organization.rows[0].id;
+        const policyCheck = await client.query<{ current_user_id: string; creator_check: boolean }>(
+          "SELECT public.current_app_user_id()::text AS current_user_id, public.workspace_created_by_current_user($1) AS creator_check",
+          [organizationId]
+        );
+        const workspace = await client.query<{ id: string }>(
+          "INSERT INTO workspaces (workspace_type, name, organization_id) VALUES ('agency', 'RLS Probe Agency', $1) RETURNING id",
+          [organizationId]
+        );
+        await client.query(
+          "INSERT INTO workspace_memberships (workspace_id, user_id, role, status) VALUES ($1, $2, 'owner', 'active')",
+          [workspace.rows[0].id, agencyA.id]
+        );
+        return { policyCheck: policyCheck.rows[0], workspaceId: workspace.rows[0].id };
+      });
+      assert.equal(rlsBootstrapProbe.policyCheck.current_user_id, agencyA.id);
+      assert.equal(rlsBootstrapProbe.policyCheck.creator_check, true);
+      assert.ok(rlsBootstrapProbe.workspaceId);
+
       // Agency A creates Org A, Agency B creates Org B
       const orgARes = await app.inject({
         method: "POST",
