@@ -1,0 +1,51 @@
+# FutureChange v0.2 — Development Audit (2026-11-30)
+
+## Repository baseline
+
+- Active repository: `mrianchi-wq/Futurechange-version0-2`.
+- Baseline commit inspected: `8926ede00b11307313da3530d6013db98c0ea8df`.
+- Working branch: `work/stage-2-ci-verification`.
+- Original reference repository: `mrianchi-wq/FutureChange`; it remains unchanged.
+- The original repository's `main` is behind its Stage 2 reference branch. The v0.2 repository contains additional application, security, database, and frontend work. Do not replace v0.2 with the older original main branch or copy files across without a path-by-path review.
+
+## Verified implementation present in v0.2
+
+- React + TypeScript web application and Fastify + TypeScript API.
+- Argon2id password and Owner PIN hashing; opaque session cookies with server-side session records.
+- Master Owner setup, login, recovery-code, scoped one-time action grants, and identity challenge routes.
+- HTTP origin/CSRF checks, security response headers, and rate limiting.
+- Workspace and organization onboarding, invitations, memberships, individual-owned private resources, and explicit data-access grants.
+- Applicant-controlled, versioned advance-automation permissions with pause/revoke controls.
+- Read-only job matching against approved and recently verified job sources.
+- PostgreSQL migrations `001`–`011`, including restricted runtime-role setup, RLS policies, private resources, and Owner identity challenges.
+- Automated API tests and PostgreSQL integration tests are present.
+
+Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
+
+## First verification corrections applied on this branch
+
+1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
+2. The PostgreSQL CI migration loop now applies migration `011_owner_identity_management.sql`.
+3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 tracking record, and a non-login restricted runtime role.
+4. The README now describes the actual v0.2 repository status and the current working-branch model.
+
+## Security and product review queue
+
+These items are findings for focused review; they are not yet confirmed vulnerabilities and have not been changed by this audit.
+
+- Review database grants and RLS policies for platform-role changes and workspace membership role escalation. Database-level rules should preserve the same owner/admin limits as the API.
+- Expand PostgreSQL negative tests for two-tenant isolation, private-resource grants, wrong-purpose/expired/revoked grants, role escalation attempts, and pooled transaction-context cleanup.
+- Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
+- Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
+- Replace process-local rate limiting with a shared store before horizontal scaling.
+- Configure and test secure email/SMS delivery before relying on verification or invitation workflows.
+- The Job Application Agent does not submit applications yet. Submission workers, supported source integrations, submission-time quota checks, tracking, and notifications remain future work. Never bypass CAPTCHA, 2FA, or source-site security controls.
+- Review all documentation for migration and implementation status drift.
+
+## Approval and preservation boundaries
+
+- Keep work on a reviewable branch; do not merge to `main` without explicit approval.
+- Do not provision cloud resources, incur service costs, connect production credentials, or deploy without separate explicit approval.
+- Do not apply migrations to a persistent or production database without separate explicit approval.
+- Do not change approved product/commercial requirements without owner approval.
+- The Master Owner must personally create and control the Master Owner password and Security PIN. Never ask for or store either secret in chat, and never generate or set them on the owner's behalf.
