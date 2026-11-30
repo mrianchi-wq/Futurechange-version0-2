@@ -17,7 +17,7 @@
 - Workspace and organization onboarding, invitations, memberships, individual-owned private resources, and explicit data-access grants.
 - Applicant-controlled, versioned advance-automation permissions with pause/revoke controls.
 - Read-only job matching against approved and recently verified job sources.
-- PostgreSQL migrations `001`–`014`, including restricted runtime-role setup, RLS policies, private resources, and Owner identity challenges.
+- PostgreSQL migrations `001`–`015`, including restricted runtime-role setup, RLS policies, private resources, and Owner identity challenges.
 - Automated API tests and PostgreSQL integration tests are present.
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
