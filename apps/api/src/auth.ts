@@ -492,7 +492,7 @@ export async function registerAuthRoutes(
           );
         }
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.bootstrap.completed', 'user', $1, 'success', jsonb_build_object('emailVerified', $2, 'pinConfigured', $3))",
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.bootstrap.completed', 'user', $1, 'success', jsonb_build_object('emailVerified', $2::boolean, 'pinConfigured', $3::boolean))",
           [userId, emailVerified, Boolean(hasPinField && request.body.initialPin)]
         );
         await client.query("COMMIT");
