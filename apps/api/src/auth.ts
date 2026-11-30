@@ -610,6 +610,169 @@ export async function registerAuthRoutes(
     }
   );
 
+  app.post(
+    "/auth/email-verification/request",
+    {
+      config: { rateLimit: { max: 3, timeWindow: "1 hour" } }
+    },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      if (user.email_verified_at) return reply.send({ sent: false, alreadyVerified: true });
+      if (!contactDelivery.isEmailConfigured()) {
+        return reply.code(503).send({ error: "Email verification delivery is not configured." });
+      }
+
+      const code = generateOtpCode();
+      const client = await pool.connect();
+      let targetEmail = user.email;
+      try {
+        await client.query("BEGIN");
+        const account = await client.query<{ email: string; email_verified_at: Date | null }>(
+          "SELECT email, email_verified_at FROM app_users WHERE id = $1 FOR UPDATE",
+          [user.id]
+        );
+        if (!account.rows[0]) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ error: "Account not found." });
+        }
+        targetEmail = account.rows[0].email;
+        if (account.rows[0].email_verified_at) {
+          await client.query("COMMIT");
+          return reply.send({ sent: false, alreadyVerified: true });
+        }
+
+        await client.query(
+          `UPDATE owner_identity_challenges
+              SET consumed_at = now()
+            WHERE user_id = $1
+              AND challenge_type = 'account_email_verification'
+              AND consumed_at IS NULL`,
+          [user.id]
+        );
+        await client.query(
+          `INSERT INTO owner_identity_challenges
+            (user_id, challenge_type, target_channel, target_value, code_hash, expires_at)
+           VALUES ($1, 'account_email_verification', 'email', $2, $3, now() + interval '10 minutes')`,
+          [user.id, targetEmail, digest(code)]
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+        throw error;
+      } finally {
+        client.release();
+      }
+
+      try {
+        await contactDelivery.sendEmailVerification({
+          to: targetEmail,
+          code,
+          purpose: "account_email_verification"
+        });
+      } catch (error) {
+        app.log.error({ err: error }, "Account email verification delivery failed");
+        await pool.query(
+          `UPDATE owner_identity_challenges
+              SET consumed_at = now()
+            WHERE user_id = $1
+              AND challenge_type = 'account_email_verification'
+              AND consumed_at IS NULL`,
+          [user.id]
+        );
+        return reply.code(503).send({ error: "Email verification could not be delivered. Please try again later." });
+      }
+
+      return reply.send({ sent: true, expiresInSeconds: OWNER_IDENTITY_CHALLENGE_TTL_SECONDS });
+    }
+  );
+
+  app.post<{ Body: { code: string } }>(
+    "/auth/email-verification/confirm",
+    {
+      config: { rateLimit: { max: 8, timeWindow: "15 minutes" } },
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["code"],
+          properties: { code: { type: "string", minLength: 6, maxLength: 6, pattern: "^[0-9]{6}$" } }
+        }
+      }
+    },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      if (user.email_verified_at) return reply.send({ verified: true, alreadyVerified: true });
+
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const challengeResult = await client.query<{
+          id: string;
+          target_value: string;
+          code_hash: string;
+          failed_attempts: number;
+          max_attempts: number;
+        }>(
+          `SELECT id, target_value, code_hash, failed_attempts, max_attempts
+             FROM owner_identity_challenges
+            WHERE user_id = $1
+              AND challenge_type = 'account_email_verification'
+              AND target_value = $2
+              AND consumed_at IS NULL
+              AND expires_at > now()
+            ORDER BY created_at DESC
+            LIMIT 1
+            FOR UPDATE`,
+          [user.id, user.email]
+        );
+        const challenge = challengeResult.rows[0];
+        if (!challenge || challenge.failed_attempts >= challenge.max_attempts) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Email verification code is invalid or expired." });
+        }
+
+        if (!digestMatches(request.body.code, challenge.code_hash)) {
+          const nextAttempts = challenge.failed_attempts + 1;
+          await client.query(
+            `UPDATE owner_identity_challenges
+                SET failed_attempts = $2,
+                    consumed_at = CASE WHEN $2 >= max_attempts THEN now() ELSE NULL END
+              WHERE id = $1`,
+            [challenge.id, nextAttempts]
+          );
+          await client.query(
+            "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'auth.email_verification.failed', 'user', $1, 'denied')",
+            [user.id]
+          );
+          await client.query("COMMIT");
+          return reply.code(400).send({ error: "Email verification code is invalid or expired." });
+        }
+
+        const verified = await client.query(
+          "UPDATE app_users SET email_verified_at = now() WHERE id = $1 AND lower(email) = lower($2) AND email_verified_at IS NULL RETURNING id",
+          [user.id, challenge.target_value]
+        );
+        await client.query(
+          "UPDATE owner_identity_challenges SET verified_at = now(), consumed_at = now() WHERE id = $1",
+          [challenge.id]
+        );
+        await client.query(
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'auth.email_verification.completed', 'user', $1, 'success')",
+          [user.id]
+        );
+        await client.query("COMMIT");
+        return reply.send({ verified: true, alreadyVerified: !verified.rowCount });
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+  );
+
   app.post<{ Body: AuthBody }>(
     "/auth/login",
     {
