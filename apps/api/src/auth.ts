@@ -48,6 +48,7 @@ export type SessionUser = {
   id: string;
   email: string;
   display_name: string | null;
+  email_verified_at: Date | null;
   role: string | null;
 };
 
@@ -225,7 +226,7 @@ export async function loadSession(pool: Pool, request: FastifyRequest): Promise<
   if (!token || token.length > 200) return null;
 
   const result = await pool.query<SessionUser>(
-    `SELECT u.id, u.email, u.display_name, pr.role
+    `SELECT u.id, u.email, u.display_name, u.email_verified_at, pr.role
        FROM auth_sessions s
        JOIN app_users u ON u.id = s.user_id
        LEFT JOIN platform_roles pr
