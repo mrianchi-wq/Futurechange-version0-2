@@ -458,6 +458,9 @@ export async function registerTenantRoutes(app: FastifyInstance, pool: Pool): Pr
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
+      if (!user.email_verified_at) {
+        return reply.code(403).send({ error: "Verify ownership of your account email before accepting a workspace invitation." });
+      }
       const result = await withUserTransaction(pool, user.id, async client => {
         const invitation = await client.query<{
           id: string; workspace_id: string; invited_email: string; invited_role: "admin" | "member" | "viewer";
