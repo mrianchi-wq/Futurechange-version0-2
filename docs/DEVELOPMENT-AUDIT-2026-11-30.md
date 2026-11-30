@@ -30,14 +30,13 @@ Presence in source is not equivalent to production readiness. No persistent prod
 2. The PostgreSQL CI migration loop now applies additive migrations `011` through `014`, including the platform and membership role-boundary controls.
 3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 through 014 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
+5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
-5. PostgreSQL integration tests now verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 
 ## Security and product review queue
 
 The following items remain for focused review; they are not yet confirmed vulnerabilities.
 
-- Review database grants and RLS policies for platform-role changes and workspace membership role escalation. Database-level rules should preserve the same owner/admin limits as the API.
 - Expand PostgreSQL negative tests for wrong-purpose/expired/revoked private-resource grants, invitation acceptance edge cases, and pooled transaction-context cleanup.
 - Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
 - Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
