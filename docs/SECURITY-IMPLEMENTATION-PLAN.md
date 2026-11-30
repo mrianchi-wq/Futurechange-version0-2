@@ -2,7 +2,7 @@
 
 # FutureChange — Stage 2 security foundation
 
-**Status:** Development implementation and automated verification are in progress on `stage-2-security-foundation`. This branch is not production-ready. No production database, hosting, or deployment has been configured.
+**Status:** Historical Stage 2 implementation notes. In v0.2, the current verification work is on `work/stage-2-ci-verification`; the repository's `main` branch remains the baseline. The earlier `stage-2-security-foundation` branch name refers to the original repository workflow and is not a current v0.2 branch. This work is not production-ready. No production database, hosting, or deployment has been configured.
 
 ## Approved security requirements
 
