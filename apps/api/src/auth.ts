@@ -997,12 +997,13 @@ export async function registerAuthRoutes(
         id: string;
         email: string;
         display_name: string | null;
+        email_verified_at: Date | null;
         password_hash: string;
         failed_login_count: number;
         locked_until: Date | null;
         role: string | null;
       }>(
-        `SELECT u.id, u.email, u.display_name, c.password_hash,
+        `SELECT u.id, u.email, u.display_name, u.email_verified_at, c.password_hash,
                 c.failed_login_count, c.locked_until, pr.role
            FROM app_users u
            JOIN user_credentials c ON c.user_id = u.id
