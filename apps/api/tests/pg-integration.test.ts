@@ -166,6 +166,25 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(setup.statusCode, 201);
       mergeCookies(ownerJar, setup.headers["set-cookie"]);
 
+      const masterOwnerId = setup.json().user.id as string;
+      const secondAccount = await adminPool.query<{ id: string }>(
+        "INSERT INTO app_users (email, display_name) VALUES ('role-escalation-target@example.com', 'Role Escalation Target') RETURNING id"
+      );
+      await assert.rejects(
+        () => withUserTransaction(appPool, masterOwnerId, client =>
+          client.query("UPDATE platform_roles SET role = 'platform_admin' WHERE user_id = $1", [masterOwnerId])
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "runtime role must not update or promote platform roles"
+      );
+      await assert.rejects(
+        () => withUserTransaction(appPool, masterOwnerId, client =>
+          client.query("INSERT INTO platform_roles (user_id, role) VALUES ($1, 'master_owner')", [secondAccount.rows[0].id])
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "a session must not bootstrap Master Owner for a different account"
+      );
+
       // Ordinary login must refuse Master Owner accounts
       const ordinaryLoginRes = await app.inject({
         method: "POST",
@@ -379,11 +398,90 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       });
       assert.equal(agencyBSeesOrgA, 0, "RLS must prevent Agency B from reading Agency A organizations");
 
-      const agencyBUpdatesWorkspaceA = await withUserTransaction(appPool, agencyB.id, async client => {
-        const res = await client.query("UPDATE workspaces SET name = 'Tampered' WHERE id = $1", [orgA.workspaceId]);
-        return res.rowCount ?? 0;
-      });
-      assert.equal(agencyBUpdatesWorkspaceA, 0, "RLS must prevent cross-tenant workspace updates");
+      await assert.rejects(
+        () => withUserTransaction(appPool, agencyB.id, client =>
+          client.query("UPDATE workspaces SET name = 'Tampered' WHERE id = $1", [orgA.workspaceId])
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "runtime role must not mutate workspace tenancy columns"
+      );
+
+      // Database-level owner/admin boundaries: application-route checks are not enough.
+      const extraUsers = await adminPool.query<{ id: string; email: string }>(
+        `INSERT INTO app_users (email, display_name)
+         VALUES
+           ('agency.admin.pg@example.com', 'Agency Admin'),
+           ('agency.member.pg@example.com', 'Agency Member'),
+           ('agency.viewer.pg@example.com', 'Agency Viewer')
+         RETURNING id, email`
+      );
+      const adminUser = extraUsers.rows.find(u => u.email === "agency.admin.pg@example.com")!;
+      const memberUser = extraUsers.rows.find(u => u.email === "agency.member.pg@example.com")!;
+      const viewerUser = extraUsers.rows.find(u => u.email === "agency.viewer.pg@example.com")!;
+      await adminPool.query(
+        "INSERT INTO workspace_memberships (workspace_id, user_id, role, status) VALUES ($1, $2, 'admin', 'active'), ($1, $3, 'member', 'active')",
+        [orgA.workspaceId, adminUser.id, memberUser.id]
+      );
+
+      await assert.rejects(
+        () => withUserTransaction(appPool, adminUser.id, client =>
+          client.query(
+            "INSERT INTO workspace_memberships (workspace_id, user_id, role, status) VALUES ($1, $2, 'owner', 'active')",
+            [orgA.workspaceId, viewerUser.id]
+          )
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "agency admins must not create owner memberships"
+      );
+      await assert.rejects(
+        () => withUserTransaction(appPool, adminUser.id, client =>
+          client.query(
+            "UPDATE workspace_memberships SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2",
+            [orgA.workspaceId, memberUser.id]
+          )
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "agency admins must not promote members to administrator"
+      );
+      await assert.rejects(
+        () => withUserTransaction(appPool, adminUser.id, client =>
+          client.query(
+            `INSERT INTO workspace_invitations
+              (workspace_id, invited_email, invited_role, invited_by_user_id, token_hash, expires_at)
+             VALUES ($1, 'new.admin.invitee@example.com', 'admin', $2, $3, now() + interval '7 days')`,
+            [orgA.workspaceId, adminUser.id, randomBytes(32).toString("hex")]
+          )
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "agency admins must not invite another administrator"
+      );
+
+      const ordinaryMemberInsert = await withUserTransaction(appPool, adminUser.id, client =>
+        client.query(
+          "INSERT INTO workspace_memberships (workspace_id, user_id, role, status) VALUES ($1, $2, 'viewer', 'active') RETURNING user_id",
+          [orgA.workspaceId, viewerUser.id]
+        )
+      );
+      assert.equal(ordinaryMemberInsert.rowCount, 1, "agency admins may add ordinary viewer memberships");
+
+      await assert.rejects(
+        () => withUserTransaction(appPool, agencyA.id, client =>
+          client.query(
+            "UPDATE workspace_memberships SET status = 'revoked' WHERE workspace_id = $1 AND user_id = $2",
+            [orgA.workspaceId, agencyA.id]
+          )
+        ),
+        (error: { code?: string }) => error.code === "42501",
+        "the final active workspace owner must not revoke their own membership"
+      );
+
+      const ownerPromotion = await withUserTransaction(appPool, agencyA.id, client =>
+        client.query(
+          "UPDATE workspace_memberships SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2",
+          [orgA.workspaceId, memberUser.id]
+        )
+      );
+      assert.equal(ownerPromotion.rowCount, 1, "workspace owners may promote a member to administrator");
 
       // Unscoped pool query without app.current_user_id must return zero tenant rows
       const unscopedOrgs = await appPool.query("SELECT id FROM organizations");
