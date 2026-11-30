@@ -148,6 +148,8 @@ export default function App() {
     setApiOnline(true);
     if (authenticatedUser.role === "master_owner") {
       navigateTo("owner-admin");
+    } else if (!authenticatedUser.emailVerified) {
+      navigateTo("auth");
     } else if (view === "auth" || view === "landing") {
       navigateTo("individual");
     }
