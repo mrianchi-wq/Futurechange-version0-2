@@ -682,6 +682,29 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       });
       assert.equal(deniedAfterRevoke.statusCode, 404);
 
+      // Expiring grants must stop exposing the resource automatically without
+      // requiring a separate revoke request.
+      const expiringGrant = await app.inject({
+        method: "POST",
+        url: "/data-access-grants",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[individual.id]}` },
+        payload: {
+          organizationId: orgA.id,
+          resourceType: "resume",
+          resourceId,
+          purpose: "Temporary Recruitment Review",
+          expiresAt: new Date(Date.now() + 1000).toISOString()
+        }
+      });
+      assert.equal(expiringGrant.statusCode, 201);
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      const deniedAfterExpiry = await app.inject({
+        method: "GET",
+        url: `/private-resources/${resourceId}?organizationId=${orgA.id}&purpose=Temporary%20Recruitment%20Review`,
+        headers: { cookie: `fc_session=${sessionTokens[agencyA.id]}` }
+      });
+      assert.equal(deniedAfterExpiry.statusCode, 404, "expired grants must no longer expose private resources");
+
       // Append-only audit protection under both appPool (privilege denial) and adminPool (trigger denial)
       await assert.rejects(
         () => appPool.query("UPDATE audit_events SET outcome = 'success'"),
