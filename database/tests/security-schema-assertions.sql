@@ -81,6 +81,23 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations
+    WHERE version = '016_verified_email_required_for_invitations'
+  ) THEN
+    RAISE EXCEPTION 'Verified email invitation enforcement migration 016 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_constraint
+     WHERE conrelid = 'public.owner_identity_challenges'::regclass
+       AND conname = 'owner_identity_challenges_challenge_type_check'
+       AND pg_get_constraintdef(oid) LIKE '%account_email_verification%'
+  ) THEN
+    RAISE EXCEPTION 'Account email verification challenge type is missing';
+  END IF;
+
+  IF NOT EXISTS (
     SELECT 1
       FROM information_schema.columns
      WHERE table_schema = 'public'
