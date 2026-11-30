@@ -42,7 +42,7 @@ Do not put credentials, recovery codes, real applicant data, or production data 
 
 ## Verification
 
-The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`011` to a disposable PostgreSQL 16 database, runs schema assertions, and executes PostgreSQL integration tests.
+The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`012` to a disposable PostgreSQL 16 database, runs schema assertions, and executes PostgreSQL integration tests.
 
 ## Data ownership and security principles
 
