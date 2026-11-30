@@ -509,7 +509,7 @@ export async function registerAuthRoutes(
       const token = await createSession(pool, userId!, request.headers["user-agent"]);
       setSessionCookie(reply, token);
       return reply.code(201).send({
-        user: { id: userId!, email, displayName, role: "master_owner" },
+        user: { id: userId!, email, displayName, role: "master_owner", emailVerified },
         emailVerified,
         pinConfigured: Boolean(hasPinField && request.body.initialPin)
       });
@@ -789,12 +789,13 @@ export async function registerAuthRoutes(
         id: string;
         email: string;
         display_name: string | null;
+        email_verified_at: Date | null;
         password_hash: string;
         failed_login_count: number;
         locked_until: Date | null;
         role: string | null;
       }>(
-        `SELECT u.id, u.email, u.display_name, c.password_hash,
+        `SELECT u.id, u.email, u.display_name, u.email_verified_at, c.password_hash,
                 c.failed_login_count, c.locked_until, pr.role
            FROM app_users u
            JOIN user_credentials c ON c.user_id = u.id
@@ -899,7 +900,7 @@ export async function registerAuthRoutes(
       setSessionCookie(reply, token);
       clearOwnerActionCookie(reply);
       return reply.send({
-        user: { id: account.id, email: account.email, displayName: account.display_name, role: account.role }
+        user: { id: account.id, email: account.email, displayName: account.display_name, role: account.role, emailVerified: Boolean(account.email_verified_at) }
       });
     }
   );
