@@ -2,37 +2,63 @@
 
 **Build Your Career. Shape Your Future.**
 
-Stage 2 development foundation for the FutureChange AI Career & Recruitment Technology platform.
+FutureChange is an AI Career & Recruitment Technology platform for individuals, recruitment agencies, and businesses.
 
-## Current development status
-- Active development is on `stage-2-security-foundation`; `main` is intentionally preserved.
-- Authentication, Master Owner security controls, HTTP/CSRF/header hardening, workspace/organization onboarding, membership lifecycle, invitation workflows, individual private resources with purpose-bound `data_access_grants` enforcement, and applicant-controlled automation permissions have Stage 2 implementations.
-- Database migrations `001`–`010` include a restricted runtime role (`futurechange_app`, `NOBYPASSRLS`), PostgreSQL Row-Level Security (`ENABLE` + `FORCE ROW LEVEL SECURITY`) on tenant/applicant tables, append-only audit triggers, and real PostgreSQL integration tests in CI.
-- **Not production-ready:** No persistent database, hosting, cloud resource, or deployment is configured; PostgreSQL integration tests and migrations `009`–`010` must be verified against a live PostgreSQL 16 engine (e.g. CI).
-- The job-application agent does not submit applications yet. Submission workers, source integrations, submission-time quota enforcement, and tracking/notification workflows remain future work.
-- Shared production rate limiting (Redis/external store), browser E2E security tests, email delivery for invitations/verification, backup/restore testing, and independent security review remain release blockers.
+## Repository and development status
 
-See [Stage 2 Security Implementation Plan](docs/SECURITY-IMPLEMENTATION-PLAN.md) and [Tenant Isolation Rollout](docs/TENANT-ISOLATION-ROLLOUT.md) for implementation details and release gates.
+- This repository is the active **FutureChange v0.2** development codebase.
+- The current focused working branch is `work/stage-2-ci-verification`; `main` is preserved as the baseline.
+- The original `mrianchi-wq/FutureChange` repository is retained as a separate reference and is not modified by work in this repository.
+- The v0.2 source includes authentication, Master Owner security controls, HTTP/CSRF/header hardening, workspace and organization onboarding, invitations, individual private resources, purpose-bound data-access grants, applicant-controlled automation permissions, read-only job matching, and PostgreSQL Row-Level Security.
+- Database migrations `001`–`011` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
+- **Not production-ready:** no persistent database, hosting, cloud resource, or deployment is configured. CI verification does not mean a production environment exists or has been security-reviewed.
 
-## Structure
+## Applicant Job Application Agent
+
+The applicant may grant advance permission within explicit job filters, approved sources, a profile version, expiry, and daily/weekly limits. Permission can be paused or revoked. The current product supports permission management and read-only matching only; it does **not** submit applications automatically yet.
+
+Submission workers, supported source integrations, submission-time quota enforcement, CAPTCHA/2FA-safe workflows, tracking and notification services remain future work. The system must never bypass CAPTCHA, 2FA, or a job site's security controls.
+
+## Project structure
+
 - `apps/web`: React + TypeScript web application
-- `apps/api`: Node.js + TypeScript API
+- `apps/api`: Node.js + TypeScript Fastify API
 - `packages/shared`: shared API types
-- `database`: PostgreSQL foundation schema
-- `docs`: architecture, security, approvals and roadmap
-
-## Prerequisites
-Node.js 20+, npm 10+, Docker (optional for local PostgreSQL).
+- `database`: additive PostgreSQL migrations and schema assertions
+- `docs`: architecture, security, approvals, ownership, and roadmap
 
 ## Local setup
+
+Prerequisites: Node.js 20+, npm 10+, and optionally Docker for local PostgreSQL.
+
 1. Copy `.env.example` to `.env` and review every value.
 2. Install dependencies: `npm install`
-3. Run web and API in development: `npm run dev`
-4. Optional database: `docker compose up -d db`
+3. Start web and API development servers: `npm run dev`
+4. Optional local database: `docker compose up -d db`
 
-Do not put credentials or production data in this repository.
+Do not put credentials, recovery codes, real applicant data, or production data in this repository.
+
+## Verification
+
+The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`011` to a disposable PostgreSQL 16 database, runs schema assertions, and executes PostgreSQL integration tests.
+
+## Data ownership and security principles
+
+- Individuals retain ownership of personal career profiles, resumes, and private documents.
+- Agencies and businesses control their own recruitment records, clients, notes, and vacancies.
+- Organization membership does not transfer ownership of an individual's data.
+- Access to an individual's private resources requires explicit, revocable, purpose-bound permission.
+- Tenant isolation is enforced in application queries and PostgreSQL RLS policies.
+- Master Owner administration does not silently grant unrestricted access to individual-owned private content.
+- The user personally creates and controls the Master Owner password and Security PIN. Neither is generated, requested, stored in chat, or set by an assistant or developer.
 
 ## Approval boundary
-This package is prepared locally. Creating a remote repository, pushing commits,
-connecting cloud services, changing approved requirements, provisioning resources,
-and deploying require explicit owner approval.
+
+Development changes must remain within the approved product requirements and be reviewable on a working branch. Separate explicit owner approval is required before:
+- changing approved architecture or commercial requirements;
+- provisioning cloud resources, connecting paid services, or incurring costs;
+- applying migrations to a persistent or production database;
+- merging into `main`, releasing, or deploying;
+- processing real personal, recruitment, or payment data.
+
+Do not commit credentials or secrets. Keep rollback and test evidence with each substantial change.
