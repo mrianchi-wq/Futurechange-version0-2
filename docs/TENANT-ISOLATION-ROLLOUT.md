@@ -1,3 +1,5 @@
+> **Current-status correction (2026-11-30):** This file began as a pre-RLS rollout plan. In v0.2, migration `009_database_security_and_rls.sql` enables and forces RLS on tenant/applicant tables, and migration `010_private_resources_and_cleanup.sql` adds individual-owned private resources with grant-gated organization reads. The statements below saying no RLS policies are enabled are historical. Further negative tests and deployment-role verification remain release gates. See [the current development audit](DEVELOPMENT-AUDIT-2026-11-30.md).
+
 # FutureChange tenant-isolation rollout plan
 
 **Status:** Design and transaction-context helper only. No RLS policies are enabled and no persistent database has been changed.
