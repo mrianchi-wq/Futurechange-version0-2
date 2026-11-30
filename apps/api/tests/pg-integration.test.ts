@@ -435,7 +435,8 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(grantRes.statusCode, 201);
       const grantId = grantRes.json().grant.id as string;
 
-      // Agency A succeeds with exact purpose; Agency B still denied; wrong purpose denied
+      // Agency A succeeds with the exact purpose. Agency B has no grant and
+      // receives a concealed 404; the wrong purpose is an explicit 403.
       const grantedOk = await app.inject({
         method: "GET",
         url: `/private-resources/${resourceId}?organizationId=${orgA.id}&purpose=Consider%20for%20Staff%20Role`,
@@ -456,7 +457,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         url: `/private-resources/${resourceId}?organizationId=${orgB.id}&purpose=Consider%20for%20Staff%20Role`,
         headers: { cookie: `fc_session=${sessionTokens[agencyB.id]}` }
       });
-      assert.equal(agencyBDenied.statusCode, 403);
+      assert.equal(agencyBDenied.statusCode, 404);
 
       // Revoke grant -> immediate denial
       const revokeGrant = await app.inject({
@@ -471,7 +472,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         url: `/private-resources/${resourceId}?organizationId=${orgA.id}&purpose=Consider%20for%20Staff%20Role`,
         headers: { cookie: `fc_session=${sessionTokens[agencyA.id]}` }
       });
-      assert.equal(deniedAfterRevoke.statusCode, 403);
+      assert.equal(deniedAfterRevoke.statusCode, 404);
 
       // Append-only audit protection under both appPool (privilege denial) and adminPool (trigger denial)
       await assert.rejects(
