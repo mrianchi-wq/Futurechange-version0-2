@@ -25,7 +25,7 @@ Presence in source is not equivalent to production readiness. No persistent prod
 ## First verification corrections applied on this branch
 
 1. GitHub Actions now runs on pushes to `main` and `work/**`, on pull requests targeting `main`, and by manual dispatch.
-2. The PostgreSQL CI migration loop now applies migrations `011_owner_identity_management.sql` and `012_workspace_rls_creator_bootstrap.sql`.
+2. The PostgreSQL CI migration loop now applies migrations `011_owner_identity_management.sql`, `012_workspace_rls_creator_bootstrap.sql`, and `013_private_resource_grant_column_qualification.sql`.
 3. Database assertions now require the Owner identity challenge table, phone identity columns, migration 011 and 012 tracking records, and a non-login restricted runtime role.
 4. The README now describes the actual v0.2 repository status and the current working-branch model.
 5. PostgreSQL integration tests now verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
