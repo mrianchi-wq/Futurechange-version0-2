@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: futurechange
+      POSTGRES_USER: futurechange
+      POSTGRES_PASSWORD: local_only_change_me
+    ports:
+      - "5432:5432"
+    volumes:
+      - futurechange_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U futurechange -d futurechange"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  futurechange_pgdata:

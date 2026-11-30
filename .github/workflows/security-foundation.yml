@@ -1,0 +1,76 @@
+name: FutureChange security foundation
+
+on:
+  push:
+    branches:
+      - stage-2-security-foundation
+  pull_request:
+    branches:
+      - main
+      - stage-2-security-foundation
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Typecheck workspaces
+        run: npm run typecheck
+      - name: Run API tests
+        run: npm test --workspace @futurechange/api
+      - name: Build API
+        run: npm run build --workspace @futurechange/api
+      - name: Build web app
+        run: npm run build --workspace @futurechange/web
+
+  database-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: futurechange
+          POSTGRES_PASSWORD: futurechange_test_only
+          POSTGRES_DB: futurechange_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U futurechange -d futurechange_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Apply migrations to disposable PostgreSQL
+        env:
+          PGPASSWORD: futurechange_test_only
+        run: |
+          for migration in database/001_initial_foundation.sql database/002_security_foundation.sql database/003_owner_security_pin.sql database/004_owner_action_grants.sql database/005_workspace_invitations.sql database/006_job_application_foundation.sql database/007_job_matching_catalog.sql database/008_owner_password_recovery.sql database/009_database_security_and_rls.sql database/010_private_resources_and_cleanup.sql; do
+            psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Assert security, RLS, role, and job application schema
+        env:
+          PGPASSWORD: futurechange_test_only
+        run: psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 -f database/tests/security-schema-assertions.sql
+      - name: Run real PostgreSQL integration tests
+        env:
+          DATABASE_URL: postgresql://futurechange:futurechange_test_only@localhost:5432/futurechange_test
+          PG_INTEGRATION_REQUIRED: "1"
+        run: npm run test:pg --workspace @futurechange/api
