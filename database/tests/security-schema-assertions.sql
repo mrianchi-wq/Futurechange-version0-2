@@ -42,6 +42,38 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations
+    WHERE version = '014_platform_and_membership_role_boundaries'
+  ) THEN
+    RAISE EXCEPTION 'Platform and membership role boundary migration 014 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'platform_roles'
+      AND c.relrowsecurity AND c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'Platform roles must have forced Row-Level Security';
+  END IF;
+
+  IF has_table_privilege('futurechange_app', 'public.platform_roles', 'UPDATE')
+     OR has_table_privilege('futurechange_app', 'public.platform_roles', 'DELETE')
+     OR has_table_privilege('futurechange_app', 'public.workspace_memberships', 'DELETE')
+     OR has_table_privilege('futurechange_app', 'public.workspace_invitations', 'UPDATE')
+     OR has_table_privilege('futurechange_app', 'public.workspaces', 'UPDATE')
+     OR has_table_privilege('futurechange_app', 'public.organizations', 'UPDATE') THEN
+    RAISE EXCEPTION 'Runtime role retains an unrestricted platform, membership, invitation, workspace, or organization mutation privilege';
+  END IF;
+
+  IF NOT has_column_privilege('futurechange_app', 'public.workspace_memberships', 'role', 'UPDATE')
+     OR NOT has_column_privilege('futurechange_app', 'public.workspace_memberships', 'status', 'UPDATE')
+     OR NOT has_column_privilege('futurechange_app', 'public.workspace_invitations', 'accepted_at', 'UPDATE')
+     OR NOT has_column_privilege('futurechange_app', 'public.workspace_invitations', 'revoked_at', 'UPDATE') THEN
+    RAISE EXCEPTION 'Runtime role is missing required narrow membership/invitation update privileges';
+  END IF;
+
+  IF NOT EXISTS (
     SELECT 1
       FROM information_schema.columns
      WHERE table_schema = 'public'
@@ -99,7 +131,7 @@ BEGIN
       JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = 'public'
        AND c.relname IN (
-         'organizations', 'workspaces', 'workspace_memberships',
+         'organizations', 'workspaces', 'workspace_memberships', 'platform_roles',
          'workspace_invitations', 'data_access_grants',
          'applicant_automation_permissions', 'job_application_records',
          'job_application_events', 'individual_private_resources'
