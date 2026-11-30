@@ -10,7 +10,7 @@ FutureChange is an AI Career & Recruitment Technology platform for individuals, 
 - The current focused working branch is `work/stage-2-ci-verification`; `main` is preserved as the baseline.
 - The original `mrianchi-wq/FutureChange` repository is retained as a separate reference and is not modified by work in this repository.
 - The v0.2 source includes authentication, Master Owner security controls, HTTP/CSRF/header hardening, workspace and organization onboarding, invitations, individual private resources, purpose-bound data-access grants, applicant-controlled automation permissions, read-only job matching, and PostgreSQL Row-Level Security.
-- Database migrations `001`–`012` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
+- Database migrations `001`–`013` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
 - **Not production-ready:** no persistent database, hosting, cloud resource, or deployment is configured. CI verification does not mean a production environment exists or has been security-reviewed.
 
 See [the current v0.2 development audit](docs/DEVELOPMENT-AUDIT-2026-11-30.md) for the baseline, verification corrections, and remaining security/product review queue.
