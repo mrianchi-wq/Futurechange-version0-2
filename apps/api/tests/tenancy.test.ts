@@ -29,7 +29,7 @@ function makePool(authenticated = true) {
       outside.push(sql);
       if (sql.includes("FROM auth_sessions s")) {
         return authenticated
-          ? { rows: [{ id: USER_ID, email: "member@example.com", display_name: "Member", role: null }], rowCount: 1 }
+          ? { rows: [{ id: USER_ID, email: "member@example.com", display_name: "Member", email_verified_at: new Date(), role: null }], rowCount: 1 }
           : { rows: [], rowCount: 0 };
       }
       return { rows: [], rowCount: 1 };
@@ -138,7 +138,7 @@ function invitationPool(options: { role?: string; invitedEmail?: string; authori
   const pool = {
     query: async (sql: string) => {
       if (sql.includes("FROM auth_sessions s")) {
-        return { rows: [{ id: USER_ID, email: "owner@example.com", display_name: "Owner", role: null }], rowCount: 1 };
+        return { rows: [{ id: USER_ID, email: "owner@example.com", display_name: "Owner", email_verified_at: new Date(), role: null }], rowCount: 1 };
       }
       return { rows: [], rowCount: 1 };
     },
