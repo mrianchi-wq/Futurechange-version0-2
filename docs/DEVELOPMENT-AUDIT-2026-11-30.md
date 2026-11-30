@@ -22,7 +22,7 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `bef9cccb5448d67e4af474911276425b63fbbf83`: workspace type checks, API tests, API/web builds, all 14 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. The integration suite includes platform-role escalation attempts, agency-admin role/invitation restrictions, and final-active-owner protection. This verifies the CI test environment only; it is not a production database or deployment verification.
+**Latest verification (2026-11-30):** GitHub Actions completed successfully for commit `bef9cccb5448d67e4af474911276425b63fbbf83`: workspace type checks, API tests, API/web builds, all 15 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. The integration suite includes platform-role escalation attempts, agency-admin role/invitation restrictions, and final-active-owner protection. This verifies the CI test environment only; it is not a production database or deployment verification.
 
 ## First verification corrections applied on this branch
 
