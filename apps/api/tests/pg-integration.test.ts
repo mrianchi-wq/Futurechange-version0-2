@@ -31,7 +31,8 @@ const MIGRATIONS = [
   "008_owner_password_recovery.sql",
   "009_database_security_and_rls.sql",
   "010_private_resources_and_cleanup.sql",
-  "011_owner_identity_management.sql"
+  "011_owner_identity_management.sql",
+  "012_workspace_rls_creator_bootstrap.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
