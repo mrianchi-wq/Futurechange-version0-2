@@ -20,6 +20,7 @@ export type ApiSessionUser = {
   email: string;
   displayName: string | null;
   role: string | null;
+  emailVerified: boolean;
 };
 
 export type ApiWorkspace = {
