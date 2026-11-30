@@ -412,12 +412,28 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
          VALUES
            ('agency.admin.pg@example.com', 'Agency Admin'),
            ('agency.member.pg@example.com', 'Agency Member'),
-           ('agency.viewer.pg@example.com', 'Agency Viewer')
+           ('agency.viewer.pg@example.com', 'Agency Viewer'),
+           ('agency.invitee.pg@example.com', 'Agency Invitee'),
+           ('agency.admin.invitee.pg@example.com', 'Agency Admin Invitee'),
+           ('agency.revoked.invitee.pg@example.com', 'Revoked Invitee')
          RETURNING id, email`
       );
       const adminUser = extraUsers.rows.find(u => u.email === "agency.admin.pg@example.com")!;
       const memberUser = extraUsers.rows.find(u => u.email === "agency.member.pg@example.com")!;
       const viewerUser = extraUsers.rows.find(u => u.email === "agency.viewer.pg@example.com")!;
+      const inviteeUser = extraUsers.rows.find(u => u.email === "agency.invitee.pg@example.com")!;
+      const adminInviteeUser = extraUsers.rows.find(u => u.email === "agency.admin.invitee.pg@example.com")!;
+      const revokedInviteeUser = extraUsers.rows.find(u => u.email === "agency.revoked.invitee.pg@example.com")!;
+      for (const invitee of [inviteeUser, adminInviteeUser, revokedInviteeUser]) {
+        const raw = randomBytes(24).toString("hex");
+        const { createHash } = await import("node:crypto");
+        const hash = createHash("sha256").update(raw, "utf8").digest("hex");
+        await adminPool.query(
+          "INSERT INTO auth_sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')",
+          [invitee.id, hash]
+        );
+        sessionTokens[invitee.id] = raw;
+      }
       await adminPool.query(
         "INSERT INTO workspace_memberships (workspace_id, user_id, role, status) VALUES ($1, $2, 'admin', 'active'), ($1, $3, 'member', 'active')",
         [orgA.workspaceId, adminUser.id, memberUser.id]
@@ -482,6 +498,72 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         )
       );
       assert.equal(ownerPromotion.rowCount, 1, "workspace owners may promote a member to administrator");
+
+      // Invitation lifecycle: email binding, successful acceptance, elevated-role
+      // invitations by owners, and revocation must all be enforced end to end.
+      const memberInvitation = await app.inject({
+        method: "POST",
+        url: `/workspaces/${orgA.workspaceId}/invitations`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[agencyA.id]}` },
+        payload: { email: inviteeUser.email, role: "member" }
+      });
+      assert.equal(memberInvitation.statusCode, 201);
+      const memberInvite = memberInvitation.json().invitation;
+
+      const wrongEmailAccept = await app.inject({
+        method: "POST",
+        url: "/workspace-invitations/accept",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[agencyB.id]}` },
+        payload: { token: memberInvite.token }
+      });
+      assert.equal(wrongEmailAccept.statusCode, 404, "an invitation must not be accepted by a different account");
+
+      const acceptedMemberInvite = await app.inject({
+        method: "POST",
+        url: "/workspace-invitations/accept",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[inviteeUser.id]}` },
+        payload: { token: memberInvite.token }
+      });
+      assert.equal(acceptedMemberInvite.statusCode, 200);
+      assert.equal(acceptedMemberInvite.json().membership.role, "member");
+
+      const adminInvitation = await app.inject({
+        method: "POST",
+        url: `/workspaces/${orgA.workspaceId}/invitations`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[agencyA.id]}` },
+        payload: { email: adminInviteeUser.email, role: "admin" }
+      });
+      assert.equal(adminInvitation.statusCode, 201);
+      const acceptedAdminInvite = await app.inject({
+        method: "POST",
+        url: "/workspace-invitations/accept",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[adminInviteeUser.id]}` },
+        payload: { token: adminInvitation.json().invitation.token }
+      });
+      assert.equal(acceptedAdminInvite.statusCode, 200);
+      assert.equal(acceptedAdminInvite.json().membership.role, "admin");
+
+      const revokedInvitation = await app.inject({
+        method: "POST",
+        url: `/workspaces/${orgA.workspaceId}/invitations`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[agencyA.id]}` },
+        payload: { email: revokedInviteeUser.email, role: "viewer" }
+      });
+      assert.equal(revokedInvitation.statusCode, 201);
+      const revokedInviteId = revokedInvitation.json().invitation.id as string;
+      const revokeInvitation = await app.inject({
+        method: "DELETE",
+        url: `/workspaces/${orgA.workspaceId}/invitations/${revokedInviteId}`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[agencyA.id]}` }
+      });
+      assert.equal(revokeInvitation.statusCode, 200);
+      const acceptRevokedInvite = await app.inject({
+        method: "POST",
+        url: "/workspace-invitations/accept",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[revokedInviteeUser.id]}` },
+        payload: { token: revokedInvitation.json().invitation.token }
+      });
+      assert.equal(acceptRevokedInvite.statusCode, 404, "a revoked invitation must not be accepted");
 
       // Unscoped pool query without app.current_user_id must return zero tenant rows
       const unscopedOrgs = await appPool.query("SELECT id FROM organizations");
