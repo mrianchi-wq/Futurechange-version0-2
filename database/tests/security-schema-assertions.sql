@@ -23,6 +23,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.schema_migrations
     WHERE version = '011_owner_identity_management'
+       OR version = '012_workspace_rls_creator_bootstrap'
   ) THEN
     RAISE EXCEPTION 'Owner identity management migration 011 is not recorded';
   END IF;
