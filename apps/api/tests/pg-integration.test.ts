@@ -11,6 +11,7 @@ import { registerAuthRoutes } from "../src/auth.js";
 import { registerHttpSecurity } from "../src/http-security.js";
 import { registerJobApplicationRoutes } from "../src/job-applications.js";
 import { registerTenantRoutes } from "../src/tenancy.js";
+import type { ContactDeliveryProvider } from "../src/contact-delivery.js";
 import { withUserTransaction } from "../src/tenant-context.js";
 
 const DB_URL = process.env.PG_INTEGRATION_URL ?? process.env.DATABASE_URL;
@@ -111,11 +112,11 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   }
 }
 
-async function buildApiApp(pool: Pool) {
+async function buildApiApp(pool: Pool, contactDelivery?: ContactDeliveryProvider) {
   const app = Fastify({ logger: false, trustProxy: true });
   registerHttpSecurity(app);
   await app.register(rateLimit, { global: false, hook: "preHandler" });
-  await registerAuthRoutes(app, pool);
+  await registerAuthRoutes(app, pool, { contactDelivery });
   await registerTenantRoutes(app, pool);
   await registerJobApplicationRoutes(app, pool);
   return app;
@@ -324,11 +325,11 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
   await t.test("withUserTransaction, cross-tenant RLS isolation, private-resource grants, and append-only audit", async () => {
     // Seed three separate users directly (simulating registered individual, agency A user, agency B user)
     const userRes = await adminPool.query<{ id: string; email: string }>(
-      `INSERT INTO app_users (email, display_name)
+      `INSERT INTO app_users (email, display_name, email_verified_at)
        VALUES
-         ('individual.pg@example.com', 'Individual User'),
-         ('agency.a@example.com', 'Agency A Lead'),
-         ('agency.b@example.com', 'Agency B Lead')
+         ('individual.pg@example.com', 'Individual User', now()),
+         ('agency.a@example.com', 'Agency A Lead', now()),
+         ('agency.b@example.com', 'Agency B Lead', now())
        RETURNING id, email`
     );
     const [individual, agencyA, agencyB] = userRes.rows;
@@ -409,14 +410,14 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
 
       // Database-level owner/admin boundaries: application-route checks are not enough.
       const extraUsers = await adminPool.query<{ id: string; email: string }>(
-        `INSERT INTO app_users (email, display_name)
+        `INSERT INTO app_users (email, display_name, email_verified_at)
          VALUES
-           ('agency.admin.pg@example.com', 'Agency Admin'),
-           ('agency.member.pg@example.com', 'Agency Member'),
-           ('agency.viewer.pg@example.com', 'Agency Viewer'),
-           ('agency.invitee.pg@example.com', 'Agency Invitee'),
-           ('agency.admin.invitee.pg@example.com', 'Agency Admin Invitee'),
-           ('agency.revoked.invitee.pg@example.com', 'Revoked Invitee')
+           ('agency.admin.pg@example.com', 'Agency Admin', now()),
+           ('agency.member.pg@example.com', 'Agency Member', now()),
+           ('agency.viewer.pg@example.com', 'Agency Viewer', now()),
+           ('agency.invitee.pg@example.com', 'Agency Invitee', NULL),
+           ('agency.admin.invitee.pg@example.com', 'Agency Admin Invitee', now()),
+           ('agency.revoked.invitee.pg@example.com', 'Revoked Invitee', now())
          RETURNING id, email`
       );
       const adminUser = extraUsers.rows.find(u => u.email === "agency.admin.pg@example.com")!;
@@ -533,6 +534,45 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         payload: { token: memberInvite.token }
       });
       assert.equal(wrongEmailAccept.statusCode, 404, "an invitation must not be accepted by a different account");
+
+      const unverifiedEmailAccept = await app.inject({
+        method: "POST",
+        url: "/workspace-invitations/accept",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[inviteeUser.id]}` },
+        payload: { token: memberInvite.token }
+      });
+      assert.equal(unverifiedEmailAccept.statusCode, 403, "an account with an unverified email must not accept an invitation");
+
+      const deliveredVerificationCodes: string[] = [];
+      const testDeliveryProvider: ContactDeliveryProvider = {
+        isEmailConfigured: () => true,
+        isSmsConfigured: () => false,
+        async sendEmailVerification(payload) { deliveredVerificationCodes.push(payload.code); },
+        async sendEmailSecurityNotice() {},
+        async sendPhoneOtp() {},
+        async sendPhoneSecurityNotice() {}
+      };
+      const verificationApp = await buildApiApp(appPool, testDeliveryProvider);
+      try {
+        const requestEmailCode = await verificationApp.inject({
+          method: "POST",
+          url: "/auth/email-verification/request",
+          headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[inviteeUser.id]}` }
+        });
+        assert.equal(requestEmailCode.statusCode, 200);
+        assert.equal(deliveredVerificationCodes.length, 1, "verification code must be delivered through the provider");
+
+        const confirmEmailCode = await verificationApp.inject({
+          method: "POST",
+          url: "/auth/email-verification/confirm",
+          headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[inviteeUser.id]}` },
+          payload: { code: deliveredVerificationCodes[0] }
+        });
+        assert.equal(confirmEmailCode.statusCode, 200);
+        assert.equal(confirmEmailCode.json().verified, true);
+      } finally {
+        await verificationApp.close();
+      }
 
       const acceptedMemberInvite = await app.inject({
         method: "POST",
