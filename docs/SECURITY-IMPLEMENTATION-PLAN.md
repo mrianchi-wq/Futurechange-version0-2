@@ -1,3 +1,5 @@
+> **Current-status correction (2026-11-30):** This plan contains earlier Stage 2 checkpoints. The v0.2 repository now includes migrations `009_database_security_and_rls.sql`, `010_private_resources_and_cleanup.sql`, and `011_owner_identity_management.sql`. RLS is enabled and forced on the listed tenant/applicant tables; private-resource policies and Owner identity challenges are present in source. Statements below saying RLS is not enabled or that only migrations 001–008 exist are historical checkpoints, not the current v0.2 state. See [the current development audit](DEVELOPMENT-AUDIT-2026-11-30.md) for verified repository status and remaining checks.
+
 # FutureChange — Stage 2 security foundation
 
 **Status:** Development implementation and automated verification are in progress on `stage-2-security-foundation`. This branch is not production-ready. No production database, hosting, or deployment has been configured.
