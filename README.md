@@ -49,6 +49,7 @@ The GitHub Actions security workflow runs workspace type checks, API tests, API/
 - Individuals retain ownership of personal career profiles, resumes, and private documents.
 - Agencies and businesses control their own recruitment records, clients, notes, and vacancies.
 - Organization membership does not transfer ownership of an individual's data.
+- Workspace invitations can only be accepted after the invited account verifies control of the matching email address.
 - Access to an individual's private resources requires explicit, revocable, purpose-bound permission.
 - Tenant isolation is enforced in application queries and PostgreSQL RLS policies.
 - Master Owner administration does not silently grant unrestricted access to individual-owned private content.
