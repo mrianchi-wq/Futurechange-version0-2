@@ -74,6 +74,13 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations
+    WHERE version = '015_workspace_invitation_actor_enforcement'
+  ) THEN
+    RAISE EXCEPTION 'Workspace invitation actor enforcement migration 015 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
     SELECT 1
       FROM information_schema.columns
      WHERE table_schema = 'public'
