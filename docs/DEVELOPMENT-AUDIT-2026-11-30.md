@@ -22,7 +22,7 @@
 
 Presence in source is not equivalent to production readiness. No persistent production database, hosting, cloud resource, or deployment is configured.
 
-**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `9b0c305de8996ef89e427f73bb5cdcbdce3268c4`: workspace type checks, API tests, API/web builds, all 16 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, invitation acceptance/revocation, and email verification before invitation acceptance using a test delivery provider. CI verifies only the disposable test environment, not a production database or deployment.
+**Latest completed verification (2026-11-30):** GitHub Actions completed successfully for commit `9343e482416244bf07ca71ecfb602dea1efcc9c3`: workspace type checks, API tests, API/web builds, all 16 migrations on disposable PostgreSQL 16, schema assertions, and PostgreSQL integration tests passed. Tests cover Master Owner role escalation attempts, agency-admin role restrictions, final-owner protection, invitation acceptance/revocation, and email verification before invitation acceptance using a test delivery provider. CI verifies only the disposable test environment, not a production database or deployment.
 
 ## First verification corrections applied on this branch
 
@@ -33,14 +33,14 @@ Presence in source is not equivalent to production readiness. No persistent prod
 5. PostgreSQL integration tests verify creator workspace bootstrap under forced RLS and preserve concealed 404 responses for private resources that are not visible under an active grant.
 6. Migration 014 applies forced RLS to platform roles, limits Master Owner bootstrap to the new owner identity, removes runtime role-update/delete privileges, restricts agency-admin role grants and invitations, protects the final active workspace owner, narrows writable membership/invitation columns, and blocks unimplemented workspace/organization mutations.
 7. Migration 015 binds invitation acceptance to the matching verified account email and invitation revocation to an active workspace manager; integration tests reject managers accepting invitations on behalf of recipients.
-8. Migration 016 adds a hashed, expiring account-email verification challenge; authenticated request/confirm endpoints verify ordinary account email ownership, and invitation acceptance rejects unverified accounts. The integration test exercises code delivery and confirmation through a test provider.
+8. Migration 016 adds a hashed, expiring account-email verification challenge; authenticated request/confirm endpoints verify ordinary account email ownership, invitation acceptance rejects unverified accounts, and the web onboarding view provides code request/confirmation controls. The integration test exercises code delivery and confirmation through a test provider.
 
 ## Security and product review queue
 
 The following items remain for focused review; they are not yet confirmed vulnerabilities.
 
-- Add frontend account-email verification status and prompts so users can complete the new verification flow without calling API endpoints manually.
 - Continue expanding PostgreSQL tests for pooled transaction-context cleanup and additional malformed/expired token edge cases.
+- Review runtime database privileges on `app_users` and `owner_identity_challenges`: identity verification timestamps and OTP challenge records still need narrower database-level mutation/read controls before production. Current verification endpoints and RLS helper protect normal API flows, but broad legacy runtime grants mean this is not yet a hostile-SQL-proof boundary.
 - Add end-to-end tests for Owner identity enrollment, OTP expiry/replay/lockout, contact changes, and recovery paths.
 - Verify that the runtime database connection uses the restricted application role and never the migration/owner role in a deployed environment.
 - Replace process-local rate limiting with a shared store before horizontal scaling.
