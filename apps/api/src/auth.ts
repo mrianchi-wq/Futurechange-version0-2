@@ -465,6 +465,7 @@ export async function registerAuthRoutes(
           [email, displayName]
         );
         userId = user.rows[0].id;
+        await client.query("SELECT set_config('app.current_user_id', $1, true)", [userId]);
         const passwordHash = await argon2.hash(request.body.password, {
           type: argon2.argon2id,
           memoryCost: 19456,
