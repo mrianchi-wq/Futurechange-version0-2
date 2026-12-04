@@ -22,7 +22,7 @@ docker build -t futurechange-api:local .
 
 The image runs the compiled Fastify API on port 4000 as the unprivileged `node` user. It does not contain PostgreSQL, a reverse proxy, frontend assets, secrets, or database migrations. Supply the required environment variables using the host's secret manager. Do not bake an `.env` file into the image.
 
-The current repository has no npm lockfile. The Dockerfile therefore uses `npm install`; before a production release, generate and commit a reviewed lockfile, then switch the image build to `npm ci` for reproducible dependency installation.
+The working branch now includes a committed npm v3 workspace lockfile. CI verifies clean `npm ci` installs, and the API image uses `npm ci` for reproducible dependency installation.
 
 ## Database and migrations
 
@@ -84,7 +84,7 @@ After restore, verify schema assertions, PostgreSQL integration tests, authentic
 
 ## Release gates still required
 
-- Generate and commit a reviewed npm lockfile; build with `npm ci`.
+- Keep the committed npm lockfile current and verify dependency updates through CI using `npm ci`.
 - Decide and test the least-privilege PostgreSQL runtime/migration role grants against the actual RLS policies.
 - Add a production reverse-proxy/TLS configuration and exact allowed-origin settings.
 - Test the container build in CI and run it against disposable PostgreSQL 16.
