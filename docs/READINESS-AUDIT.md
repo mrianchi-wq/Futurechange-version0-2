@@ -8,7 +8,7 @@ Status: engineering preparation in progress. This is not a production launch app
 - PostgreSQL migrations through 016 and disposable PostgreSQL 16 CI integration.
 - Password hashing, sessions, account email verification flows, Master Owner enrollment and step-up controls.
 - Workspace membership, invitation, private-resource and data-access grant foundations.
-- Applicant automation permission and job-application record/event foundations.
+- Applicant-owned job-search preferences, read-only matching against reviewed vacancy sources, and separate applicant automation permission and job-application record/event foundations. Job discovery does not require advance application consent.
 - Database Row-Level Security and a restricted non-login `futurechange_app` role.
 - API liveness/readiness endpoints, HTTP security headers, origin/CSRF checks, graceful shutdown and PostgreSQL TLS modes.
 - API container build, container health check, encrypted database backup and guarded restore preparation.
@@ -22,7 +22,7 @@ Status: engineering preparation in progress. This is not a production launch app
 4. **Database operations:** apply migrations only to a staging database first; validate runtime grants and RLS using the dedicated login; verify backup decryption and complete a restore drill.
 5. **Distributed rate limiting:** current in-memory rate limits do not coordinate across multiple API instances. Use a shared store before horizontal scaling.
 6. **Monitoring and recovery:** add external uptime checks, resource/database alerts, backup scheduling, off-server retention, log retention, incident response and a tested recovery procedure.
-7. **Product completeness:** this repository does not yet establish production-ready AI resume generation, live job discovery/provider integrations, automated job-submission workers, billing/payment processing, wallet/ledger/reconciliation, referral rewards, or fully tested notification workflows. Do not advertise these as live until implemented and verified.
+7. **Product completeness:** this repository does not yet establish production-ready AI resume generation, live job data ingestion/provider integrations, automated job-submission workers, billing/payment processing, wallet/ledger/reconciliation, referral rewards, or fully tested notification workflows. Do not advertise these as live until implemented and verified.
 8. **Quality and capacity:** complete end-to-end browser tests, security review, accessibility/mobile checks, realistic load tests, and a staged launch with monitoring before accepting real customers.
 
 ## Owner approval gates
