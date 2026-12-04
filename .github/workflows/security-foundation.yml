@@ -86,6 +86,11 @@ jobs:
         env:
           PGPASSWORD: futurechange_test_only
         run: psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 -f database/tests/security-schema-assertions.sql
+      - name: Verify runtime login inherits app access without elevated privileges
+        env:
+          PGPASSWORD: futurechange_runtime_test_only
+        run: |
+          psql -h localhost -U futurechange_runtime -d futurechange_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT has_table_privilege(current_user, 'public.app_users', 'SELECT') OR has_table_privilege(current_user, 'public.platform_roles', 'UPDATE') OR has_table_privilege(current_user, 'public.workspace_memberships', 'DELETE') THEN RAISE EXCEPTION 'Runtime role privileges are not correctly restricted'; END IF; END \$\$;"
       - name: Run real PostgreSQL integration tests
         env:
           DATABASE_URL: postgresql://futurechange:futurechange_test_only@localhost:5432/futurechange_test
