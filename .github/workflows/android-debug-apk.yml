@@ -1,0 +1,46 @@
+name: FutureChange Android debug APK
+
+on:
+  push:
+    branches:
+      - feature/android-debug-apk
+  workflow_dispatch:
+
+permissions:
+  contents: read
+ njobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out approved Android build branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install web and Capacitor dependencies
+        run: npm install
+      - name: Build FutureChange web application
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: npm run build
+      - name: Generate Android project
+        run: npx cap add android
+      - name: Sync web assets into Android project
+        run: npx cap sync android
+      - name: Assemble one debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Upload the single debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FutureChange-Android-Debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
