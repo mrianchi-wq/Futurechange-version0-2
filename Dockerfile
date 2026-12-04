@@ -1,10 +1,9 @@
 # Build the Fastify API from the repository root.
-# A lockfile is not currently present; dependency versions are bounded by package manifests.
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
 COPY . .
-RUN npm install --no-audit --no-fund \
+RUN npm ci --no-audit --no-fund \
   && npm run build --workspace @futurechange/shared \
   && npm run build --workspace @futurechange/api \
   && npm prune --omit=dev --no-audit --no-fund
