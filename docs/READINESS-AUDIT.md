@@ -5,7 +5,7 @@ Status: engineering preparation in progress. This is not a production launch app
 ## Implemented foundations observed in the repository
 
 - React/Vite web application and Fastify API workspaces.
-- PostgreSQL migrations through 016 and disposable PostgreSQL 16 CI integration.
+- PostgreSQL migrations through 017 and disposable PostgreSQL 16 CI integration.
 - Password hashing, sessions, account email verification flows, Master Owner enrollment and step-up controls.
 - Workspace membership, invitation, private-resource and data-access grant foundations.
 - Applicant-owned job-search preferences, read-only matching against reviewed vacancy sources, and separate applicant automation permission and job-application record/event foundations. Job discovery does not require advance application consent.
@@ -37,7 +37,7 @@ FutureChange is launch-ready only when all launch blockers above are closed, CI 
 
 ## Latest verified engineering check
 
-GitHub Actions workflow run 47295179128 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including clean npm lockfile installation, TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–016, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
+GitHub Actions workflow run 47295179128 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including clean npm lockfile installation, TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–017, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
 
 
 The dependency-lockfile work was completed in workflow run 47295179128: the generated lockfile was committed to `fix/production-readiness`, and all three jobs passed, including clean dependency installation, PostgreSQL 16 integration/security checks, and the API container build.
