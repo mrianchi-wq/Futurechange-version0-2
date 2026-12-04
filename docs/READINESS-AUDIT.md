@@ -34,3 +34,7 @@ Status: engineering preparation in progress. This is not a production launch app
 ## Definition of ready
 
 FutureChange is launch-ready only when all launch blockers above are closed, CI is green on the final release commit, staging acceptance tests pass, the owner has reviewed the release candidate, and production infrastructure has been explicitly approved and verified. A successful source build alone is not launch readiness.
+
+## Latest verified engineering check
+
+GitHub Actions workflow run 47294346833 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–016, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
