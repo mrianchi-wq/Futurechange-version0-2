@@ -51,6 +51,7 @@ When usage requires it, upgrade the VM size or move the API and PostgreSQL to ma
 - Require database TLS for remote connections and verify the certificate.
 - Apply migrations only after a backup and explicit owner approval.
 - Enable firewall rules, HTTPS, security updates, monitoring, log redaction, and rate limits.
+- The current API rate limiter uses the process-local default store. It is acceptable only for a single API instance; before running multiple API replicas, move rate-limit state to a shared Redis-compatible store and test coordinated limits.
 - Add encrypted off-server backups and restore drills.
 - Load-test API and database using realistic concurrent workloads.
 - Review data privacy, retention, consent, email delivery, and incident response.
@@ -65,4 +66,4 @@ This document does not authorize:
 - Applying migrations to a persistent database or importing real user data.
 - Changing the approved product architecture or merging this work into `main`.
 
-Preparation implementation now includes a portable API Dockerfile, Docker build context exclusions, encrypted PostgreSQL backup and guarded restore scripts, and an operational runbook. The CI workflow now includes a container-build job and shell-script syntax checks; the latest workflow result still needs confirmation. A production compose/reverse-proxy topology remains intentionally deferred until least-privilege database roles, TLS certificate handling, and provider-specific networking are validated. Request owner approval before provisioning any hosting.
+Preparation implementation now includes a portable API Dockerfile with a health check, Docker build context exclusions, encrypted PostgreSQL backup and guarded restore scripts, a dedicated restricted runtime-login bootstrap, production email/SMS configuration placeholders, and an operational runbook. CI now checks the container build, shell syntax, PostgreSQL migrations, schema assertions, and the restricted runtime role. The latest workflow result must still be verified. A production compose/reverse-proxy topology remains deferred until TLS certificate handling, provider-specific networking, and a reproducible npm lockfile are validated. The current application is not yet a complete career SaaS: the API foundation covers authentication, workspaces, private-resource access and job-application permission/record foundations, but production integrations and several advertised product workflows still need implementation and end-to-end tests. Request owner approval before provisioning any hosting.
