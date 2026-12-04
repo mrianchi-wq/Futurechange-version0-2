@@ -37,7 +37,7 @@ FutureChange is launch-ready only when all launch blockers above are closed, CI 
 
 ## Latest verified engineering check
 
-GitHub Actions workflow run 47294346833 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–016, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
+GitHub Actions workflow run 47295179128 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including clean npm lockfile installation, TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–016, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
 
 
 The dependency-lockfile work was completed in workflow run 47295179128: the generated lockfile was committed to `fix/production-readiness`, and all three jobs passed, including clean dependency installation, PostgreSQL 16 integration/security checks, and the API container build.
