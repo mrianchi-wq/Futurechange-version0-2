@@ -16,7 +16,7 @@ Status: engineering preparation in progress. This is not a production launch app
 
 ## Launch blockers requiring implementation or live verification
 
-1. **Build reproducibility:** no npm lockfile was present at audit time. Generate and review one, then use `npm ci` in CI and container builds.
+1. **Build reproducibility — resolved on the working branch:** committed npm v3 workspace lockfile (`package-lock.json`); CI verifies clean `npm ci` installs, and the production API container builds using `npm ci`.
 2. **Real delivery:** configure and test HTTPS email and SMS gateways for account verification and Master Owner identity verification. A webhook placeholder is not a delivery integration.
 3. **Deployment infrastructure:** configure a production reverse proxy, TLS certificates, exact frontend origins, firewall/SSH controls, persistent PostgreSQL storage and secret injection for the chosen host.
 4. **Database operations:** apply migrations only to a staging database first; validate runtime grants and RLS using the dedicated login; verify backup decryption and complete a restore drill.
@@ -38,3 +38,6 @@ FutureChange is launch-ready only when all launch blockers above are closed, CI 
 ## Latest verified engineering check
 
 GitHub Actions workflow run 47294346833 completed successfully on the production-readiness branch. The `verify`, `database-migrations`, and `container-build` jobs all passed, including TypeScript checks, API tests, web/API builds, operational shell validation, production environment preflight, PostgreSQL 16 migrations 001–016, schema/security assertions, restricted runtime-login checks, PostgreSQL integration tests, and the API container build. This verifies the tested source revision in CI only; it does not verify live email/SMS delivery, a real production host, or full product workflows.
+
+
+The dependency-lockfile work was completed in workflow run 47295179128: the generated lockfile was committed to `fix/production-readiness`, and all three jobs passed, including clean dependency installation, PostgreSQL 16 integration/security checks, and the API container build.
