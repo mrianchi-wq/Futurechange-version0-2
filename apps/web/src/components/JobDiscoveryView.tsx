@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   apiRequest,
   formatDateTime,
@@ -165,7 +165,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
       : [...current, sourceKey]);
   }
 
-  async function savePreferences(event: React.FormEvent<HTMLFormElement>) {
+  async function savePreferences(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSavingPreferences(true);
     setPreferencesMessage(null);
@@ -226,7 +226,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
           </p>
         </div>
         <button type="button" className="btn-primary-gold" onClick={() => onNavigate("job-agent")}>
-          Configure Match Filters
+          Application Agent Settings
         </button>
       </header>
 
@@ -327,9 +327,6 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
           {matchNotice && (
             <div className="empty-state">
               <p>{matchNotice}</p>
-              <button type="button" className="btn-primary-blue" onClick={() => onNavigate("job-agent")}>
-                Open Job Agent Rules
-              </button>
             </div>
           )}
 
