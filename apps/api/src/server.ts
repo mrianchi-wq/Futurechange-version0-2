@@ -69,12 +69,18 @@ const app = Fastify({
 registerHttpSecurity(app);
 
 app.setErrorHandler((error, request, reply) => {
+  const statusCandidate =
+    error !== null && typeof error === "object" && "statusCode" in error
+      ? (error as { statusCode?: unknown }).statusCode
+      : undefined;
   const statusCode =
-    typeof error.statusCode === "number" &&
-    error.statusCode >= 400 &&
-    error.statusCode < 500
-      ? error.statusCode
+    typeof statusCandidate === "number" &&
+    statusCandidate >= 400 &&
+    statusCandidate < 500
+      ? statusCandidate
       : 500;
+  const safeMessage =
+    error instanceof Error ? error.message : "Request failed";
 
   request.log.error(
     { err: error, requestId: request.id, statusCode },
@@ -82,7 +88,7 @@ app.setErrorHandler((error, request, reply) => {
   );
 
   return reply.code(statusCode).send({
-    error: statusCode === 500 ? "Internal server error" : error.message,
+    error: statusCode === 500 ? "Internal server error" : safeMessage,
     requestId: request.id
   });
 });
