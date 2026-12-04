@@ -10,7 +10,7 @@ FutureChange is an AI Career & Recruitment Technology platform for individuals, 
 - The current approved engineering work is on `fix/production-readiness`; `main` remains unchanged.
 - The original `mrianchi-wq/FutureChange` repository is retained as a separate reference and is not modified by work in this repository.
 - The v0.2 source includes authentication, Master Owner security controls, HTTP/CSRF/header hardening, workspace and organization onboarding, invitations, individual private resources, purpose-bound data-access grants, applicant-owned job-search preferences that do not require automation consent, applicant-controlled automation permissions, read-only job matching, and PostgreSQL Row-Level Security.
-- Database migrations `001`–`016` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
+- Database migrations `001`–`017` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
 - **Not production-ready:** no persistent database, hosting, cloud resource, or deployment is configured. CI verification does not mean a production environment exists or has been security-reviewed.
 
 See [the development readiness audit](docs/READINESS-AUDIT.md) for verified engineering foundations and remaining release blockers.
@@ -42,7 +42,7 @@ Do not put credentials, recovery codes, real applicant data, or production data 
 
 ## Verification
 
-The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`016` to a disposable PostgreSQL 16 database, runs schema assertions, checks restricted runtime-role permissions, validates operational scripts and production environment preflight, and builds the API container.
+The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`017` to a disposable PostgreSQL 16 database, runs schema assertions, checks restricted runtime-role permissions, validates operational scripts and production environment preflight, and builds the API container.
 
 ## Data ownership and security principles
 
