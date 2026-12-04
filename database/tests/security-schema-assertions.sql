@@ -11,6 +11,7 @@ BEGIN
      OR to_regclass('public.owner_identity_challenges') IS NULL
      OR to_regclass('public.workspace_invitations') IS NULL
      OR to_regclass('public.applicant_automation_permissions') IS NULL
+     OR to_regclass('public.applicant_job_search_preferences') IS NULL
      OR to_regclass('public.job_application_records') IS NULL
      OR to_regclass('public.job_application_events') IS NULL
      OR to_regclass('public.job_source_registry') IS NULL
@@ -85,6 +86,31 @@ BEGIN
     WHERE version = '016_verified_email_required_for_invitations'
   ) THEN
     RAISE EXCEPTION 'Verified email invitation enforcement migration 016 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations
+    WHERE version = '017_independent_job_search_preferences'
+  ) THEN
+    RAISE EXCEPTION 'Independent job-search preferences migration 017 is not recorded';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname = 'applicant_job_search_preferences'
+       AND c.relrowsecurity AND c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'Applicant job-search preferences must have forced Row-Level Security';
+  END IF;
+
+  IF NOT has_table_privilege('futurechange_app', 'public.applicant_job_search_preferences', 'SELECT')
+     OR NOT has_table_privilege('futurechange_app', 'public.applicant_job_search_preferences', 'INSERT')
+     OR NOT has_table_privilege('futurechange_app', 'public.applicant_job_search_preferences', 'UPDATE')
+     OR NOT has_table_privilege('futurechange_app', 'public.applicant_job_search_preferences', 'DELETE') THEN
+    RAISE EXCEPTION 'Restricted runtime role is missing required applicant job-search preference privileges';
   END IF;
 
   IF NOT EXISTS (
@@ -172,7 +198,7 @@ BEGIN
        AND c.relname IN (
          'organizations', 'workspaces', 'workspace_memberships', 'platform_roles',
          'workspace_invitations', 'data_access_grants',
-         'applicant_automation_permissions', 'job_application_records',
+         'applicant_automation_permissions', 'applicant_job_search_preferences', 'job_application_records',
          'job_application_events', 'individual_private_resources'
        )
        AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
