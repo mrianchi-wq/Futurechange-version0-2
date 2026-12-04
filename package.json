@@ -7,7 +7,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspace @futurechange/shared && npm run build --workspace @futurechange/api && npm run build --workspace @futurechange/web",
     "lint": "npm run typecheck",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run build --workspace @futurechange/shared && npm run typecheck --workspace @futurechange/api && npm run typecheck --workspace @futurechange/web"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
