@@ -8,7 +8,7 @@ import { JOB_AGENT_CONSENT_VERSION, registerJobApplicationRoutes } from "../src/
 const USER_ID = "00000000-0000-4000-8000-000000000001";
 const PERMISSION_ID = "10000000-0000-4000-8000-000000000001";
 
-function fixture(options: { authenticated?: boolean; permissionFound?: boolean } = {}) {
+function fixture(options: { authenticated?: boolean; permissionFound?: boolean; preferencesFound?: boolean; approvedSources?: boolean } = {}) {
   const statements: Array<{ sql: string; params?: unknown[] }> = [];
   const pool = {
     query: async (sql: string) => {
@@ -25,6 +25,23 @@ function fixture(options: { authenticated?: boolean; permissionFound?: boolean }
         if (sql.includes("SELECT id FROM job_application_records")) {
           // No matching row means this application does not belong to the authenticated applicant.
           return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("SELECT preferences FROM applicant_job_search_preferences")) {
+          return options.preferencesFound
+            ? { rows: [{ preferences: {
+                jobTitles: ["Recruitment Coordinator"], keywords: ["HR"], locations: ["Remote"],
+                workModes: ["remote"], employmentTypes: ["full-time"], excludedEmployers: [],
+                approvedSources: ["partner-board"]
+              } }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("SELECT source_key FROM job_source_registry")) {
+          return options.approvedSources === false
+            ? { rows: [], rowCount: 0 }
+            : { rows: [{ source_key: "partner-board" }], rowCount: 1 };
+        }
+        if (sql.includes("INSERT INTO applicant_job_search_preferences")) {
+          return { rows: [{ preferences: JSON.parse(String(params?.[1])), updated_at: new Date("2026-12-04T00:00:00Z") }], rowCount: 1 };
         }
         if (sql.includes("INSERT INTO applicant_automation_permissions")) {
           return { rows: [{
@@ -210,7 +227,7 @@ test("application event history does not reveal another applicant's application"
   } finally { await app.close(); }
 });
 
-test("job matching requires an authenticated applicant and active permission", async () => {
+test("job discovery is authenticated but does not require advance-application consent", async () => {
   const unauthenticated = fixture({ authenticated: false });
   const deniedApp = await appFor(unauthenticated.pool);
   try {
@@ -226,8 +243,71 @@ test("job matching requires an authenticated applicant and active permission", a
       url: "/job-applications/matches",
       headers: { cookie: "fc_session=valid-session" }
     });
-    assert.equal(response.statusCode, 409);
-    assert.match(response.json().error, /active advance-application permission/i);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().preferencesConfigured, false);
+    assert.equal(response.json().submissionEnabled, false);
+    assert.deepEqual(response.json().matches, []);
+    assert.equal(authenticated.statements.some(x => x.sql.includes("INSERT INTO applicant_automation_permissions")), false);
+  } finally { await app.close(); }
+});
+
+test("applicant can save independent job-search preferences without granting agent consent", async () => {
+  const stub = fixture();
+  const app = await appFor(stub.pool);
+  const preferences = {
+    jobTitles: ["Recruitment Coordinator"], keywords: ["HR"], locations: ["Remote"],
+    workModes: ["remote"], employmentTypes: ["full-time"], excludedEmployers: [],
+    approvedSources: ["partner-board"]
+  };
+  try {
+    const response = await app.inject({
+      method: "PUT",
+      url: "/job-search/preferences",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: preferences
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().preferences.preferences, preferences);
+    const insert = stub.statements.find(x => x.sql.includes("INSERT INTO applicant_job_search_preferences"));
+    assert.ok(insert);
+    assert.equal(insert?.params?.[0], USER_ID);
+    assert.equal(stub.statements.some(x => x.sql.includes("INSERT INTO applicant_automation_permissions")), false);
+  } finally { await app.close(); }
+});
+
+test("job-search preferences reject sources that have not been reviewed and approved", async () => {
+  const stub = fixture({ approvedSources: false });
+  const app = await appFor(stub.pool);
+  try {
+    const response = await app.inject({
+      method: "PUT",
+      url: "/job-search/preferences",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: {
+        jobTitles: ["Recruitment Coordinator"], keywords: [], locations: ["Remote"],
+        workModes: ["remote"], employmentTypes: ["full-time"], excludedEmployers: [],
+        approvedSources: ["unreviewed-board"]
+      }
+    });
+    assert.equal(response.statusCode, 400);
+    assert.equal(stub.statements.some(x => x.sql.includes("INSERT INTO applicant_job_search_preferences")), false);
+  } finally { await app.close(); }
+});
+
+test("job matching uses saved discovery preferences without checking agent consent", async () => {
+  const stub = fixture({ preferencesFound: true });
+  const app = await appFor(stub.pool);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/job-applications/matches",
+      headers: { cookie: "fc_session=valid-session" }
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().preferencesConfigured, true);
+    assert.equal(response.json().submissionEnabled, false);
+    assert.ok(stub.statements.some(x => x.sql.includes("FROM applicant_job_search_preferences")));
+    assert.equal(stub.statements.some(x => x.sql.includes("FROM applicant_automation_permissions")), false);
   } finally { await app.close(); }
 });
 
