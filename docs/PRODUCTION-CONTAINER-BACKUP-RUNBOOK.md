@@ -16,6 +16,17 @@ The current repository has no npm lockfile. The Dockerfile therefore uses `npm i
 
 ## Database and migrations
 
+The migrations create a restricted non-login role named `futurechange_app`; the API must not connect as the schema owner or a superuser. After applying migrations, create the dedicated login role by setting `FUTURECHANGE_RUNTIME_PASSWORD` in the secure administrator shell and running:
+
+```sh
+psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f database/ops/create-runtime-role.sql
+```
+
+Set the API's `DATABASE_URL` to use `futurechange_runtime`. Rotate this password through the same administrator-controlled procedure. Never use the disposable CI superuser as the production API login.
+
+The production API also requires real HTTPS email and SMS delivery webhook endpoints for account verification and Master Owner identity challenges. Configure `EMAIL_DELIVERY_WEBHOOK_URL` and `SMS_DELIVERY_WEBHOOK_URL` (and their API keys if required by the gateway) in the hosting provider's secret store, then test delivery end-to-end before opening registration. The webhook contract is documented in `apps/api/src/contact-delivery.ts`.
+
+
 - Keep PostgreSQL on a persistent data volume or a managed database service.
 - Do not expose port 5432 to the public internet.
 - Use separate least-privilege runtime and migration credentials. The API must not run as a database superuser.
