@@ -6,6 +6,7 @@ on:
       - main
       - stage-2-security-foundation
       - work/**
+      - fix/**
   pull_request:
     branches:
       - main
@@ -31,10 +32,8 @@ jobs:
         run: npm run typecheck
       - name: Run API tests
         run: npm test --workspace @futurechange/api
-      - name: Build API
-        run: npm run build --workspace @futurechange/api
-      - name: Build web app
-        run: npm run build --workspace @futurechange/web
+      - name: Build all workspaces
+        run: npm run build
 
   database-migrations:
     runs-on: ubuntu-latest
