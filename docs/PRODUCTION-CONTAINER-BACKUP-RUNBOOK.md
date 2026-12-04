@@ -89,6 +89,8 @@ After restore, verify schema assertions, PostgreSQL integration tests, authentic
 - Add a production reverse-proxy/TLS configuration and exact allowed-origin settings.
 - Test the container build in CI and run it against disposable PostgreSQL 16.
 - Add scheduled off-server backup execution, retention, alerting, and a successful restore drill.
+- Configure and test real email/SMS provider endpoints; CI validates the webhook contract but cannot prove provider account delivery.
+- Connect reviewed job-data providers and implement ingestion/synchronization before claiming live vacancy discovery. Applicant search preferences are separate from the Job Application Agent's advance consent.
 - Perform security review, realistic load testing, and privacy/incident-response checks.
 
 No cloud account, payment method, DNS, public deployment, or persistent database is changed by these files.
