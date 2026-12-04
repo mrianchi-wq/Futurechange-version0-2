@@ -7,13 +7,13 @@ FutureChange is an AI Career & Recruitment Technology platform for individuals, 
 ## Repository and development status
 
 - This repository is the active **FutureChange v0.2** development codebase.
-- The current focused working branch is `work/stage-2-ci-verification`; `main` is preserved as the baseline.
+- The current approved engineering work is on `fix/production-readiness`; `main` remains unchanged.
 - The original `mrianchi-wq/FutureChange` repository is retained as a separate reference and is not modified by work in this repository.
 - The v0.2 source includes authentication, Master Owner security controls, HTTP/CSRF/header hardening, workspace and organization onboarding, invitations, individual private resources, purpose-bound data-access grants, applicant-controlled automation permissions, read-only job matching, and PostgreSQL Row-Level Security.
 - Database migrations `001`–`016` are present. CI applies the migrations to a disposable PostgreSQL 16 database and verifies the security schema.
 - **Not production-ready:** no persistent database, hosting, cloud resource, or deployment is configured. CI verification does not mean a production environment exists or has been security-reviewed.
 
-See [the current v0.2 development audit](docs/DEVELOPMENT-AUDIT-2026-11-30.md) for the baseline, verification corrections, and remaining security/product review queue.
+See [the development readiness audit](docs/READINESS-AUDIT.md) for verified engineering foundations and remaining release blockers.
 
 ## Applicant Job Application Agent
 
@@ -42,7 +42,7 @@ Do not put credentials, recovery codes, real applicant data, or production data 
 
 ## Verification
 
-The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`016` to a disposable PostgreSQL 16 database, runs schema assertions, and executes PostgreSQL integration tests.
+The GitHub Actions security workflow runs workspace type checks, API tests, API/web production builds, applies migrations `001`–`016` to a disposable PostgreSQL 16 database, runs schema assertions, checks restricted runtime-role permissions, validates operational scripts and production environment preflight, and builds the API container.
 
 ## Data ownership and security principles
 
@@ -63,5 +63,3 @@ Development changes must remain within the approved product requirements and be 
 - applying migrations to a persistent or production database;
 - merging into `main`, releasing, or deploying;
 - processing real personal, recruitment, or payment data.
-
-Do not commit credentials or secrets. Keep rollback and test evidence with each substantial change.
