@@ -65,4 +65,4 @@ This document does not authorize:
 - Applying migrations to a persistent database or importing real user data.
 - Changing the approved product architecture or merging this work into `main`.
 
-The next implementation step is to add and test portable deployment files (container build, production compose, migration/backup/restore procedures), then request owner approval before provisioning any hosting.
+Preparation implementation now includes a portable API Dockerfile, Docker build context exclusions, encrypted PostgreSQL backup and guarded restore scripts, and an operational runbook. The CI workflow now includes a container-build job and shell-script syntax checks; the latest workflow result still needs confirmation. A production compose/reverse-proxy topology remains intentionally deferred until least-privilege database roles, TLS certificate handling, and provider-specific networking are validated. Request owner approval before provisioning any hosting.
