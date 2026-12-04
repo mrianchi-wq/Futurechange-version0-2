@@ -53,6 +53,19 @@ type ApplicationEvent = {
   occurred_at: string;
 };
 
+type JobSource = { source_key: string; display_name: string; source_type: string };
+type SearchPreferences = {
+  jobTitles: string[];
+  keywords: string[];
+  locations: string[];
+  workModes: Array<"remote" | "hybrid" | "on_site">;
+  employmentTypes: string[];
+  excludedEmployers: string[];
+  approvedSources: string[];
+  minimumSalary?: number;
+  salaryCurrency?: string;
+};
+
 const STATUS_FILTERS = [
   { key: "", label: "All" },
   { key: "submitted", label: "Submitted" },
@@ -64,6 +77,19 @@ const STATUS_FILTERS = [
 export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDiscoveryViewProps) {
   const [matches, setMatches] = useState<JobMatch[]>([]);
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
+  const [preferencesConfigured, setPreferencesConfigured] = useState(false);
+  const [sources, setSources] = useState<JobSource[]>([]);
+  const [jobTitles, setJobTitles] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [locations, setLocations] = useState("");
+  const [workModes, setWorkModes] = useState<Array<"remote" | "hybrid" | "on_site">>(["remote"]);
+  const [employmentTypes, setEmploymentTypes] = useState("full-time");
+  const [excludedEmployers, setExcludedEmployers] = useState("");
+  const [approvedSources, setApprovedSources] = useState<string[]>([]);
+  const [minimumSalary, setMinimumSalary] = useState("");
+  const [salaryCurrency, setSalaryCurrency] = useState("INR");
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const [preferencesMessage, setPreferencesMessage] = useState<string | null>(null);
   const [applications, setApplications] = useState<JobApplication[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
@@ -76,19 +102,19 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
     setError(null);
     const appPath = statusFilter ? `/job-applications?status=${encodeURIComponent(statusFilter)}` : "/job-applications";
     const [matchRes, appRes] = await Promise.all([
-      apiRequest<{ matches: JobMatch[] }>("/job-applications/matches"),
+      apiRequest<{ matches: JobMatch[]; preferencesConfigured: boolean }>("/job-applications/matches"),
       apiRequest<{ applications: JobApplication[] }>(appPath)
     ]);
     setLoading(false);
 
     if (matchRes.ok) {
       setMatches(matchRes.data?.matches ?? []);
-      setMatchNotice(null);
-    } else if (matchRes.status === 409) {
-      setMatches([]);
-      setMatchNotice(matchRes.error ?? "Enable an active advance-application preference in Job Agent to rank verified vacancies.");
+      const configured = matchRes.data?.preferencesConfigured ?? false;
+      setPreferencesConfigured(configured);
+      setMatchNotice(configured ? null : "Save your job-search preferences below. You do not need to enable automated applications to search for jobs.");
     } else {
       setMatches([]);
+      setPreferencesConfigured(false);
       setMatchNotice(matchRes.error);
     }
 
@@ -99,10 +125,74 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
     }
   }, [statusFilter]);
 
+  const loadPreferences = useCallback(async () => {
+    const [sourceRes, preferencesRes] = await Promise.all([
+      apiRequest<{ sources: JobSource[] }>("/job-search/sources"),
+      apiRequest<{ preferences: { preferences: SearchPreferences } | null }>("/job-search/preferences")
+    ]);
+    if (sourceRes.ok) setSources(sourceRes.data?.sources ?? []);
+    if (preferencesRes.ok) {
+      const saved = preferencesRes.data?.preferences?.preferences;
+      if (saved) {
+        setJobTitles(saved.jobTitles.join(", "));
+        setKeywords(saved.keywords.join(", "));
+        setLocations(saved.locations.join(", "));
+        setWorkModes(saved.workModes);
+        setEmploymentTypes(saved.employmentTypes.join(", "));
+        setExcludedEmployers(saved.excludedEmployers.join(", "));
+        setApprovedSources(saved.approvedSources);
+        setMinimumSalary(saved.minimumSalary === undefined ? "" : String(saved.minimumSalary));
+        setSalaryCurrency(saved.salaryCurrency ?? "INR");
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!user) return;
     loadData();
-  }, [user, loadData]);
+    loadPreferences();
+  }, [user, loadData, loadPreferences]);
+
+  function toggleWorkMode(mode: "remote" | "hybrid" | "on_site") {
+    setWorkModes(current => current.includes(mode)
+      ? current.filter(item => item !== mode)
+      : [...current, mode]);
+  }
+
+  function toggleSource(sourceKey: string) {
+    setApprovedSources(current => current.includes(sourceKey)
+      ? current.filter(item => item !== sourceKey)
+      : [...current, sourceKey]);
+  }
+
+  async function savePreferences(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingPreferences(true);
+    setPreferencesMessage(null);
+    const split = (value: string) => value.split(",").map(item => item.trim()).filter(Boolean);
+    const body: SearchPreferences = {
+      jobTitles: split(jobTitles),
+      keywords: split(keywords),
+      locations: split(locations),
+      workModes,
+      employmentTypes: split(employmentTypes),
+      excludedEmployers: split(excludedEmployers),
+      approvedSources,
+      ...(minimumSalary.trim() ? { minimumSalary: Number(minimumSalary), salaryCurrency } : {})
+    };
+    const result = await apiRequest<{ preferences: { preferences: SearchPreferences } }>("/job-search/preferences", {
+      method: "PUT",
+      body
+    });
+    setSavingPreferences(false);
+    if (!result.ok) {
+      setPreferencesMessage(result.error ?? "Could not save your job-search preferences.");
+      return;
+    }
+    setPreferencesMessage("Job-search preferences saved. This does not enable automated applications.");
+    setPreferencesConfigured(true);
+    await loadData();
+  }
 
   async function inspectEvents(applicationId: string) {
     setSelectedAppId(applicationId);
@@ -132,7 +222,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
           <p className="kicker-blue">Discovery &amp; Pipeline Tracking</p>
           <h1>Job Discovery &amp; Applications</h1>
           <p className="view-subtitle">
-            Read-only matching from reviewed partner feeds (`job_vacancies`) and applicant-owned submission records.
+            Search preferences and application tracking are separate from advance permission for automated applications.
           </p>
         </div>
         <button type="button" className="btn-primary-gold" onClick={() => onNavigate("job-agent")}>
@@ -141,8 +231,87 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
       </header>
 
       <div className="dev-status-banner">
-        <strong>Stage 5/10 Status:</strong> Matching ranks open, verified vacancies against your active Job Agent filter. Automated submission workers and external board ingestion adapters remain pending backend work, so no synthetic vacancies are displayed here.
+        <strong>Job discovery:</strong> Search preferences are independent. Saving them does not grant the Job Application Agent permission to submit applications. Only reviewed and approved job sources can be selected.
       </div>
+
+      <section className="panel-card">
+        <div className="section-title-row">
+          <h2>Job-search preferences</h2>
+          <span className="status-label">{preferencesConfigured ? "Saved" : "Not configured"}</span>
+        </div>
+        <p className="muted-text">Choose the roles, locations and work arrangements you want to discover. These filters never authorize applications to be submitted.</p>
+        {sources.length === 0 ? (
+          <div className="empty-state">
+            <p>No job sources have been reviewed and approved yet. Vacancy matching will become available when a source integration is approved and connected.</p>
+          </div>
+        ) : (
+          <form className="form-stack" onSubmit={savePreferences}>
+            <div className="field-group">
+              <label htmlFor="search-job-titles">Job titles (comma-separated)</label>
+              <input id="search-job-titles" value={jobTitles} onChange={event => setJobTitles(event.target.value)} placeholder="HR Assistant, Recruitment Coordinator" required />
+            </div>
+            <div className="field-group">
+              <label htmlFor="search-keywords">Skills and keywords</label>
+              <input id="search-keywords" value={keywords} onChange={event => setKeywords(event.target.value)} placeholder="customer service, administration, HR" />
+            </div>
+            <div className="field-group">
+              <label htmlFor="search-locations">Preferred locations (comma-separated)</label>
+              <input id="search-locations" value={locations} onChange={event => setLocations(event.target.value)} placeholder="India, Remote, Shillong" required />
+            </div>
+            <div className="field-group">
+              <label>Work modes</label>
+              <div className="choice-row">
+                {(["remote", "hybrid", "on_site"] as const).map(mode => (
+                  <label className="check-choice" key={mode}>
+                    <input type="checkbox" checked={workModes.includes(mode)} onChange={() => toggleWorkMode(mode)} />
+                    <span>{mode.replace("_", " ")}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="field-group">
+                <label htmlFor="search-employment-types">Employment types</label>
+                <input id="search-employment-types" value={employmentTypes} onChange={event => setEmploymentTypes(event.target.value)} placeholder="full-time, contract" required />
+              </div>
+              <div className="field-group">
+                <label htmlFor="search-excluded-employers">Excluded employers</label>
+                <input id="search-excluded-employers" value={excludedEmployers} onChange={event => setExcludedEmployers(event.target.value)} placeholder="Optional" />
+              </div>
+            </div>
+            <div className="field-group">
+              <label>Approved job sources</label>
+              <div className="choice-row">
+                {sources.map(source => (
+                  <label className="check-choice" key={source.source_key}>
+                    <input type="checkbox" checked={approvedSources.includes(source.source_key)} onChange={() => toggleSource(source.source_key)} />
+                    <span>{source.display_name}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="field-group">
+                <label htmlFor="search-minimum-salary">Minimum salary (optional)</label>
+                <input id="search-minimum-salary" type="number" min="0" value={minimumSalary} onChange={event => setMinimumSalary(event.target.value)} placeholder="No minimum" />
+              </div>
+              <div className="field-group">
+                <label htmlFor="search-salary-currency">Currency</label>
+                <select id="search-salary-currency" value={salaryCurrency} onChange={event => setSalaryCurrency(event.target.value)}>
+                  <option value="INR">INR</option><option value="USD">USD</option><option value="GBP">GBP</option><option value="CAD">CAD</option><option value="AUD">AUD</option>
+                </select>
+              </div>
+            </div>
+            {preferencesMessage && <div className={preferencesConfigured ? "alert-success" : "alert-error"} role="status">{preferencesMessage}</div>}
+            <div className="action-row">
+              <button type="submit" className="btn-primary-blue" disabled={savingPreferences || workModes.length === 0 || approvedSources.length === 0}>
+                {savingPreferences ? "Saving…" : "Save job-search preferences"}
+              </button>
+            </div>
+          </form>
+        )}
+        {preferencesMessage && sources.length === 0 && <div className="alert-error" role="status">{preferencesMessage}</div>}
+      </section>
 
       {error && <div className="alert-error" role="alert">{error}</div>}
 
@@ -166,7 +335,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
 
           {!matchNotice && matches.length === 0 && !loading && (
             <div className="empty-state">
-              <p>No verified vacancies currently match your active preferences from approved sources.</p>
+              <p>No verified vacancies currently match your saved search preferences from approved sources.</p>
             </div>
           )}
 
