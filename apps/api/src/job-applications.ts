@@ -28,6 +28,25 @@ type PermissionBody = {
   expiresAt?: string;
 };
 
+type JobSearchPreferences = Omit<AutomationScope, "approvedProfileVersion">;
+
+const jobSearchPreferencesSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["jobTitles", "keywords", "locations", "workModes", "employmentTypes", "excludedEmployers", "approvedSources"],
+  properties: {
+    jobTitles: { type: "array", minItems: 1, maxItems: 30, items: { type: "string", minLength: 1, maxLength: 120 } },
+    keywords: { type: "array", maxItems: 50, items: { type: "string", minLength: 1, maxLength: 80 } },
+    locations: { type: "array", minItems: 1, maxItems: 30, items: { type: "string", minLength: 1, maxLength: 120 } },
+    workModes: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", enum: ["remote", "hybrid", "on_site"] } },
+    employmentTypes: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1, maxLength: 60 } },
+    excludedEmployers: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 160 } },
+    approvedSources: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, items: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{1,79}$" } },
+    minimumSalary: { type: "number", minimum: 0 },
+    salaryCurrency: { type: "string", pattern: "^[A-Z]{3}$" }
+  }
+} as const;
+
 const scopeSchema = {
   type: "object",
   additionalProperties: false,
@@ -48,6 +67,81 @@ const scopeSchema = {
 
 export async function registerJobApplicationRoutes(app: FastifyInstance, pool: Pool): Promise<void> {
   app.get(
+    "/job-search/preferences",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      const preferences = await withUserTransaction(pool, user.id, async client => {
+        const result = await client.query(
+          "SELECT preferences, updated_at FROM applicant_job_search_preferences WHERE applicant_user_id = $1",
+          [user.id]
+        );
+        return result.rows[0] ?? null;
+      });
+      return reply.send({ preferences });
+    }
+  );
+
+  app.put<{ Body: JobSearchPreferences }>(
+    "/job-search/preferences",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 hour" } },
+      schema: { body: jobSearchPreferencesSchema }
+    },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      if (request.body.minimumSalary !== undefined && !request.body.salaryCurrency) {
+        return reply.code(400).send({ error: "A three-letter currency is required when a minimum salary is set." });
+      }
+
+      const preferences = await withUserTransaction(pool, user.id, async client => {
+        const approved = await client.query(
+          `SELECT source_key
+             FROM job_source_registry
+            WHERE status = 'approved'
+              AND terms_reviewed_at IS NOT NULL
+              AND source_key = ANY($1::text[])`,
+          [request.body.approvedSources]
+        );
+        if (approved.rows.length !== request.body.approvedSources.length) return null;
+
+        const saved = await client.query(
+          `INSERT INTO applicant_job_search_preferences (applicant_user_id, preferences)
+           VALUES ($1, $2::jsonb)
+           ON CONFLICT (applicant_user_id)
+           DO UPDATE SET preferences = EXCLUDED.preferences, updated_at = now()
+           RETURNING preferences, updated_at`,
+          [user.id, JSON.stringify(request.body)]
+        );
+        return saved.rows[0];
+      });
+
+      if (!preferences) {
+        return reply.code(400).send({ error: "Choose only job sources that FutureChange has reviewed and approved." });
+      }
+      return reply.send({ preferences });
+    }
+  );
+
+  app.delete(
+    "/job-search/preferences",
+    { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      await withUserTransaction(pool, user.id, async client => {
+        await client.query(
+          "DELETE FROM applicant_job_search_preferences WHERE applicant_user_id = $1",
+          [user.id]
+        );
+      });
+      return reply.code(204).send();
+    }
+  );
+
+  app.get(
     "/job-applications/matches",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request, reply) => {
@@ -55,19 +149,29 @@ export async function registerJobApplicationRoutes(app: FastifyInstance, pool: P
       if (!user) return reply.code(401).send({ error: "Authentication required." });
 
       const result = await withUserTransaction(pool, user.id, async client => {
-        const permissionResult = await client.query(
-          `SELECT id, scope
-             FROM applicant_automation_permissions
-            WHERE applicant_user_id = $1 AND status = 'active'
-              AND (expires_at IS NULL OR expires_at > now())
-            ORDER BY granted_at DESC
-            LIMIT 1`,
+        const savedPreferences = await client.query(
+          "SELECT preferences FROM applicant_job_search_preferences WHERE applicant_user_id = $1",
           [user.id]
         );
-        const permission = permissionResult.rows[0];
-        if (!permission) return { permission: null, matches: [] as unknown[] };
+        let scope = savedPreferences.rows[0]?.preferences as JobMatchScope | undefined;
 
-        const scope = permission.scope as JobMatchScope;
+        // Existing agent permissions remain a backward-compatible source of match filters.
+        // Searching vacancies never requires or grants advance application consent.
+        if (!scope) {
+          const permissionResult = await client.query(
+            `SELECT scope
+               FROM applicant_automation_permissions
+              WHERE applicant_user_id = $1 AND status = 'active'
+                AND (expires_at IS NULL OR expires_at > now())
+              ORDER BY granted_at DESC
+              LIMIT 1`,
+            [user.id]
+          );
+          scope = permissionResult.rows[0]?.scope as JobMatchScope | undefined;
+        }
+
+        if (!scope) return { preferencesConfigured: false, matches: [] as unknown[] };
+
         const candidatesResult = await client.query(
           `SELECT v.id, v.source_key, v.title, v.employer_name, v.location,
                   v.work_mode, v.employment_type, v.description, v.keywords,
@@ -91,15 +195,13 @@ export async function registerJobApplicationRoutes(app: FastifyInstance, pool: P
             matchScore: match.score,
             matchReasons: match.reasons
           }));
-        return { permission, matches };
+        return { preferencesConfigured: true, matches };
       });
 
-      if (!result.permission) {
-        return reply.code(409).send({ error: "An active advance-application permission is required before matching can use your saved preferences." });
-      }
       return reply.send({
         matches: result.matches,
         count: result.matches.length,
+        preferencesConfigured: result.preferencesConfigured,
         generatedAt: new Date().toISOString(),
         submissionEnabled: false
       });
