@@ -72,7 +72,7 @@ export type ApiResult<T = Record<string, unknown>> = {
 
 export async function apiRequest<T = Record<string, unknown>>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {}
+  options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown } = {}
 ): Promise<ApiResult<T>> {
   const method = options.method ?? (options.body !== undefined ? "POST" : "GET");
   try {
