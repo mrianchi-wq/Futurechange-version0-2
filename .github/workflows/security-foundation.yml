@@ -34,6 +34,16 @@ jobs:
         run: npm test --workspace @futurechange/api
       - name: Build all workspaces
         run: npm run build
+      - name: Validate operational shell scripts
+        run: bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
+
+  container-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build production API container
+        run: docker build --pull -t futurechange-api:ci .
 
   database-migrations:
     runs-on: ubuntu-latest
