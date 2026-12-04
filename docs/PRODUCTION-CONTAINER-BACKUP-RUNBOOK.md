@@ -2,6 +2,16 @@
 
 This runbook prepares portable deployment operations. It does not provision hosting or authorize a production deployment.
 
+## Production environment preflight
+
+After setting the production environment variables in the host's secret manager, run the preflight script before starting the API:
+
+```sh
+bash scripts/check-production-env.sh
+```
+
+It checks that production mode, PostgreSQL TLS, exact HTTPS origins, an explicit proxy hop count, an owner setup token, and HTTPS email/SMS delivery endpoints are configured. It does not print secret values and does not connect to the database or contact the delivery providers; perform separate live connection and delivery tests.
+
 ## API container
 
 Build from the repository root:
