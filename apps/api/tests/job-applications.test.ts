@@ -35,7 +35,7 @@ function fixture(options: { authenticated?: boolean; permissionFound?: boolean; 
               } }], rowCount: 1 }
             : { rows: [], rowCount: 0 };
         }
-        if (sql.includes("SELECT source_key FROM job_source_registry")) {
+        if (sql.includes("SELECT source_key") && sql.includes("FROM job_source_registry")) {
           return options.approvedSources === false
             ? { rows: [], rowCount: 0 }
             : { rows: [{ source_key: "partner-board" }], rowCount: 1 };
