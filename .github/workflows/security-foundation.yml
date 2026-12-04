@@ -35,7 +35,19 @@ jobs:
       - name: Build all workspaces
         run: npm run build
       - name: Validate operational shell scripts
-        run: bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
+        run: bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh scripts/check-production-env.sh
+      - name: Run production environment preflight with safe test values
+        env:
+          NODE_ENV: production
+          DATABASE_URL: postgresql://futurechange_runtime:placeholder@localhost:5432/futurechange
+          PG_SSL_MODE: require
+          ALLOWED_ORIGINS: https://app.example.com
+          TRUST_PROXY: "1"
+          OWNER_SETUP_TOKEN: ci-only-placeholder-token-with-more-than-32-characters
+          EMAIL_DELIVERY_WEBHOOK_URL: https://email.example.test/webhook
+          SMS_DELIVERY_WEBHOOK_URL: https://sms.example.test/webhook
+          PG_POOL_MAX: "10"
+        run: bash scripts/check-production-env.sh
 
   container-build:
     runs-on: ubuntu-latest
