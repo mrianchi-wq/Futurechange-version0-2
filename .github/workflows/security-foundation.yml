@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify:
@@ -55,6 +55,16 @@ jobs:
           SMS_DELIVERY_WEBHOOK_URL: https://sms.example.test/webhook
           PG_POOL_MAX: "10"
         run: bash scripts/check-production-env.sh
+      - name: Commit reviewed lockfile to the current working branch
+        if: success() && github.event_name == 'push' && github.ref_type == 'branch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "build: pin workspace dependencies with npm lockfile"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
   container-build:
     runs-on: ubuntu-latest
