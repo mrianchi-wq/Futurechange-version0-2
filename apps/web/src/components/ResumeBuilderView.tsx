@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   apiRequest,
   formatDateTime,
@@ -16,16 +16,6 @@ type ResumeBuilderViewProps = {
 
 type ResourceType = "career_profile" | "resume" | "cover_letter" | "private_document";
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, character => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[character] ?? character);
-}
-
 export default function ResumeBuilderView({ user, apiOnline, onNavigate }: ResumeBuilderViewProps) {
   const [resources, setResources] = useState<ApiPrivateResource[]>([]);
   const [selected, setSelected] = useState<ApiPrivateResource | null>(null);
@@ -34,12 +24,18 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Builder form fields
   const [resourceType, setResourceType] = useState<ResourceType>("resume");
   const [title, setTitle] = useState("");
+  const [fullName, setFullName] = useState(user?.displayName ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [phone, setPhone] = useState("");
+  const [location, setLocation] = useState("");
   const [targetRole, setTargetRole] = useState("");
+  const [professionalSummary, setProfessionalSummary] = useState("");
   const [coreSkills, setCoreSkills] = useState("");
   const [experienceSummary, setExperienceSummary] = useState("");
+  const [education, setEducation] = useState("");
+  const [certifications, setCertifications] = useState("");
 
   const loadResources = useCallback(async () => {
     setLoading(true);
@@ -60,6 +56,11 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     loadResources();
   }, [user, loadResources]);
 
+  useEffect(() => {
+    if (!fullName && user?.displayName) setFullName(user.displayName);
+    if (!email && user?.email) setEmail(user.email);
+  }, [user, fullName, email]);
+
   if (!user) {
     return (
       <AuthRequiredCard
@@ -71,66 +72,33 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     );
   }
 
-  const composedSummary = [
-    targetRole.trim() ? `Target role: ${targetRole.trim()}` : "",
-    coreSkills.trim() ? `Core skills: ${coreSkills.trim()}` : "",
-    experienceSummary.trim() ? experienceSummary.trim() : ""
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const composedSummary = useMemo(() => {
+    const contact = [email.trim(), phone.trim(), location.trim()].filter(Boolean).join(" · ");
+    const sections = [
+      fullName.trim(),
+      targetRole.trim(),
+      contact,
+      professionalSummary.trim() ? "PROFILE\n" + professionalSummary.trim() : "",
+      coreSkills.trim() ? "KEY SKILLS\n" + coreSkills.trim() : "",
+      experienceSummary.trim() ? "EXPERIENCE\n" + experienceSummary.trim() : "",
+      education.trim() ? "EDUCATION\n" + education.trim() : "",
+      certifications.trim() ? "CERTIFICATIONS\n" + certifications.trim() : ""
+    ];
+    return sections.filter(Boolean).join("\n\n");
+  }, [fullName, email, phone, location, targetRole, professionalSummary, coreSkills, experienceSummary, education, certifications]);
 
-  function exportPrintableDocument() {
-    const documentTitle = title.trim() || selected?.title || "My Career Document";
-    const documentSummary = composedSummary || selected?.content_summary || "";
-    if (!documentSummary.trim()) {
-      setError("Add career details or select a saved record before exporting.");
-      return;
-    }
-
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) {
-      setError("Your browser blocked the print window. Allow pop-ups for FutureChange and try again.");
-      return;
-    }
-
-    const safeTitle = escapeHtml(documentTitle);
-    const safeSummary = escapeHtml(documentSummary);
-    const safeType = escapeHtml((title.trim() ? resourceType : selected?.resource_type ?? resourceType).replace(/_/g, " "));
-    printWindow.document.open();
-    printWindow.document.write(`<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${safeTitle}</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; padding: 48px 24px; color: #172033; background: #fff; font: 15px/1.65 Arial, sans-serif; }
-    main { max-width: 760px; margin: 0 auto; }
-    .eyebrow { margin: 0 0 8px; color: #6541a5; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
-    h1 { margin: 0; padding-bottom: 18px; border-bottom: 3px solid #6541a5; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
-    .type { margin: 12px 0 28px; color: #647084; font-size: 12px; text-transform: capitalize; }
-    .content { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.8 Arial, sans-serif; }
-    footer { margin-top: 44px; padding-top: 12px; border-top: 1px solid #d9deea; color: #778196; font-size: 10px; }
-    @page { size: A4; margin: 18mm; }
-    @media print { body { padding: 0; } main { max-width: none; } }
-  </style>
-</head>
-<body>
-  <main>
-    <p class="eyebrow">FutureChange · Career Document</p>
-    <h1>${safeTitle}</h1>
-    <p class="type">${safeType}</p>
-    <section class="content">${safeSummary}</section>
-    <footer>Prepared with FutureChange. Please review all details for accuracy before sharing.</footer>
-  </main>
-  <script>window.addEventListener("load", () => window.setTimeout(() => window.print(), 300));</script>
-</body>
-</html>`);
-    printWindow.document.close();
-    printWindow.focus();
-    setError(null);
-  }
+  const hasDraft = Boolean(title.trim() || composedSummary.trim());
+  const previewTitle = hasDraft ? title.trim() || "Untitled Career Document" : selected?.title ?? "Your Resume";
+  const previewContent = hasDraft ? composedSummary : selected?.content_summary ?? "";
+  const previewType = hasDraft ? resourceType : selected?.resource_type ?? resourceType;
+  const completedSections = [
+    fullName.trim(),
+    targetRole.trim(),
+    professionalSummary.trim(),
+    coreSkills.trim(),
+    experienceSummary.trim(),
+    education.trim()
+  ].filter(Boolean).length;
 
   async function saveResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -138,6 +106,15 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       setError("A document title is required.");
       return;
     }
+    if (!composedSummary.trim()) {
+      setError("Add at least your name or one career section before saving.");
+      return;
+    }
+    if (composedSummary.length > 4000) {
+      setError("This record is over the 4,000-character storage limit. Shorten the content before saving.");
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -146,20 +123,23 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
         body: {
           resourceType,
           title: title.trim(),
-          contentSummary: composedSummary.slice(0, 4000)
+          contentSummary: composedSummary
         }
       });
       if (!res.ok || !res.data?.resource) {
         setError(res.error ?? "Could not save private resource.");
         return;
       }
+      const saved = res.data.resource;
+      setResources(current => [saved, ...current.filter(item => item.id !== saved.id)].slice(0, 100));
+      setSelected(saved);
       setTitle("");
-      setTargetRole("");
+      setProfessionalSummary("");
       setCoreSkills("");
       setExperienceSummary("");
-      setNotice("Saved to your personal vault. Only you can view it unless you issue an explicit data-access grant.");
-      await loadResources();
-      setSelected(res.data.resource);
+      setEducation("");
+      setCertifications("");
+      setNotice("Saved to your personal vault. Your saved content is shown in the preview and remains private to your account.");
     } finally {
       setBusy(false);
     }
@@ -172,7 +152,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
           <p className="kicker-gold">Personal Career Vault</p>
           <h1>AI Resume Builder &amp; Career Profile</h1>
           <p className="view-subtitle">
-            Structured career profiles and resumes saved directly to `individual_private_resources` under your ownership.
+            Build a structured career document, preview it, save it privately, and print or save it as a PDF from your browser.
           </p>
         </div>
         <button type="button" className="btn-ghost-light" onClick={() => onNavigate("workspaces")}>
@@ -181,7 +161,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       </header>
 
       <div className="dev-status-banner">
-        <strong>Stage 4 Development Status:</strong> Career records save to your private vault. You can now export a clean, print-ready document and choose “Save as PDF” in your browser. AI rewriting, ATS keyword optimization, and DOCX export are not yet active.
+        <strong>Current capability:</strong> This version formats the information you provide and stores it in your personal vault. It does not invent employment history or provide AI/ATS scoring. PDF export uses your browser’s print dialog; choose “Save as PDF” where available.
       </div>
 
       {error && <div className="alert-error" role="alert">{error}</div>}
@@ -189,7 +169,11 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
 
       <div className="two-col-layout">
         <section className="panel-card">
-          <h2>Create Career Profile or Resume</h2>
+          <div className="section-title-row">
+            <h2>Create Career Document</h2>
+            <span className="status-label">{completedSections}/6 sections</span>
+          </div>
+          <p className="muted-text">Use factual details only. You can leave optional sections blank and complete the document later.</p>
           <form className="form-stack" onSubmit={saveResource}>
             <div className="grid-2">
               <div className="field-group">
@@ -203,102 +187,103 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
               </div>
               <div className="field-group">
                 <label htmlFor="rb-title">Document title</label>
-                <input
-                  id="rb-title"
-                  type="text"
-                  required
-                  maxLength={200}
-                  value={title}
-                  onChange={e => setTitle(e.target.value)}
-                  placeholder="Senior Backend Engineer CV — v1"
-                />
+                <input id="rb-title" type="text" required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="My Professional Resume" />
               </div>
             </div>
 
             <div className="field-group">
-              <label htmlFor="rb-role">Target role / headline</label>
-              <input
-                id="rb-role"
-                type="text"
-                maxLength={140}
-                value={targetRole}
-                onChange={e => setTargetRole(e.target.value)}
-                placeholder="Principal Platform Engineer · Distributed Systems"
-              />
+              <label htmlFor="rb-name">Full name</label>
+              <input id="rb-name" type="text" maxLength={160} value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your full name" />
+            </div>
+
+            <div className="grid-2">
+              <div className="field-group">
+                <label htmlFor="rb-email">Email</label>
+                <input id="rb-email" type="email" maxLength={254} value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
+              </div>
+              <div className="field-group">
+                <label htmlFor="rb-phone">Phone</label>
+                <input id="rb-phone" type="tel" maxLength={40} value={phone} onChange={e => setPhone(e.target.value)} placeholder="+91 ..." />
+              </div>
             </div>
 
             <div className="field-group">
-              <label htmlFor="rb-skills">Verified skills (comma-separated)</label>
-              <input
-                id="rb-skills"
-                type="text"
-                maxLength={300}
-                value={coreSkills}
-                onChange={e => setCoreSkills(e.target.value)}
-                placeholder="TypeScript, PostgreSQL, Row-Level Security, Fastify, React"
-              />
+              <label htmlFor="rb-location">Location</label>
+              <input id="rb-location" type="text" maxLength={120} value={location} onChange={e => setLocation(e.target.value)} placeholder="City, Country" />
             </div>
 
             <div className="field-group">
-              <label htmlFor="rb-summary">Experience highlights &amp; factual achievements</label>
-              <textarea
-                id="rb-summary"
-                rows={7}
-                maxLength={3400}
-                value={experienceSummary}
-                onChange={e => setExperienceSummary(e.target.value)}
-                placeholder="Write only factual, verifiable roles, dates, metrics, and projects..."
-              />
+              <label htmlFor="rb-role">Target role / professional headline</label>
+              <input id="rb-role" type="text" maxLength={140} value={targetRole} onChange={e => setTargetRole(e.target.value)} placeholder="Customer Support Specialist" />
             </div>
 
-            <button type="submit" className="btn-primary-blue" disabled={busy}>
-              {busy ? "Saving to personal vault..." : "Save Private Career Record"}
+            <div className="field-group">
+              <label htmlFor="rb-profile">Professional profile</label>
+              <textarea id="rb-profile" rows={4} maxLength={900} value={professionalSummary} onChange={e => setProfessionalSummary(e.target.value)} placeholder="A short factual introduction about your experience, strengths, and career direction..." />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="rb-skills">Skills (comma-separated)</label>
+              <input id="rb-skills" type="text" maxLength={500} value={coreSkills} onChange={e => setCoreSkills(e.target.value)} placeholder="Customer service, communication, scheduling..." />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="rb-experience">Work experience &amp; achievements</label>
+              <textarea id="rb-experience" rows={6} maxLength={1800} value={experienceSummary} onChange={e => setExperienceSummary(e.target.value)} placeholder="Role — Employer — Dates\nResponsibilities and measurable achievements..." />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="rb-education">Education</label>
+              <textarea id="rb-education" rows={3} maxLength={700} value={education} onChange={e => setEducation(e.target.value)} placeholder="Qualification — Institution — Year" />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="rb-certifications">Certifications, courses or languages</label>
+              <textarea id="rb-certifications" rows={3} maxLength={500} value={certifications} onChange={e => setCertifications(e.target.value)} placeholder="Relevant certificates, courses, and languages..." />
+            </div>
+
+            <div className="meta-inline">
+              <span>{composedSummary.length}/4,000 characters</span>
+              <span>·</span>
+              <span>Preview updates as you type</span>
+            </div>
+            <button type="submit" className="btn-primary-blue" disabled={busy || composedSummary.length > 4000}>
+              {busy ? "Saving to personal vault..." : "Save Private Career Document"}
             </button>
           </form>
         </section>
 
         <section className="panel-card">
           <div className="section-title-row">
-            <h2>Live Document Preview &amp; Vault</h2>
-            <button
-              type="button"
-              className="btn-secondary-sm"
-              onClick={exportPrintableDocument}
-              disabled={!composedSummary.trim() && !selected?.content_summary?.trim()}
-            >
-              Export / Print PDF
+            <h2>Document Preview</h2>
+            <button type="button" className="btn-secondary-sm" onClick={() => window.print()} disabled={!previewContent.trim()}>
+              Print / Save PDF
             </button>
           </div>
-          {(title || composedSummary) ? (
-            <article className="resume-preview-sheet">
-              <div className="meta-inline">
-                <span>Draft preview</span>
-                <span aria-hidden="true">·</span>
-                <span>{resourceType.replace(/_/g, " ")}</span>
-              </div>
-              <h3>{title || "Untitled Career Document"}</h3>
-              <pre className="resume-summary-pre">{composedSummary || "Add role, skills, and achievements to preview."}</pre>
-            </article>
-          ) : selected ? (
-            <article className="resume-preview-sheet">
-              <div className="meta-inline">
-                <span>Saved record</span>
-                <span aria-hidden="true">·</span>
-                <span>{selected.resource_type.replace(/_/g, " ")}</span>
-                <span aria-hidden="true">·</span>
-                <span className="mono-num">{formatDateTime(selected.created_at)}</span>
-              </div>
-              <h3>{selected.title}</h3>
-              <p className="mono-id">Resource ID: {selected.id}</p>
-              <pre className="resume-summary-pre">{selected.content_summary || "No summary text stored."}</pre>
-            </article>
-          ) : (
-            <p className="muted-text">Select a saved record below or draft a new career profile on the left.</p>
-          )}
+          <article className="resume-preview-sheet resume-print-sheet">
+            <div className="meta-inline">
+              <span>{hasDraft ? "Live draft" : "Saved record"}</span>
+              <span aria-hidden="true">·</span>
+              <span>{previewType.replace(/_/g, " ")}</span>
+              {!hasDraft && selected && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="mono-num">{formatDateTime(selected.created_at)}</span>
+                </>
+              )}
+            </div>
+            <h3>{previewTitle}</h3>
+            <pre className="resume-summary-pre">{previewContent || "Add your details to see the document preview."}</pre>
+          </article>
 
           <hr className="hairline-divider" />
 
-          <h3>Saved Vault Records ({resources.length})</h3>
+          <div className="section-title-row">
+            <h3>Saved Personal Vault ({resources.length})</h3>
+            <button type="button" className="btn-secondary-sm" onClick={loadResources} disabled={loading}>
+              {loading ? "Refreshing..." : "Refresh"}
+            </button>
+          </div>
           {loading ? (
             <div className="skeleton-list"><div className="skeleton-row" /></div>
           ) : resources.length === 0 ? (
@@ -315,11 +300,15 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
                       <span className="mono-num">{formatDateTime(item.created_at)}</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-secondary-sm"
-                    onClick={() => setSelected(item)}
-                  >
+                  <button type="button" className="btn-secondary-sm" onClick={() => {
+                    setSelected(item);
+                    setTitle("");
+                    setProfessionalSummary("");
+                    setCoreSkills("");
+                    setExperienceSummary("");
+                    setEducation("");
+                    setCertifications("");
+                  }}>
                     Inspect
                   </button>
                 </div>
