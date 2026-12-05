@@ -106,10 +106,18 @@ export default function PersistentAiAssistant({
                 <CloseIcon width={16} height={16} />
               </button>
             </div>
-            <p className="assistant-tray-prompt">
-              <span>You asked:</span> {latestEntry.prompt}
-            </p>
-            <p className="assistant-tray-body">{latestEntry.response.message}</p>
+            <div className="assistant-chat-history" aria-label="Conversation">
+              {history.length > 0 ? history.map((turn, index) => (
+                <p className={turn.role === "user" ? "assistant-tray-prompt" : "assistant-tray-body"} key={index}>
+                  <strong>{turn.role === "user" ? "You" : "FutureChange AI"}:</strong> {turn.content}
+                </p>
+              )) : (
+                <>
+                  <p className="assistant-tray-prompt"><span>You asked:</span> {latestEntry.prompt}</p>
+                  <p className="assistant-tray-body">{latestEntry.response.message}</p>
+                </>
+              )}
+            </div>
             <div className="assistant-tray-actions">
               {latestEntry.response.suggestedView && latestEntry.response.suggestedLabel && (
                 <button
