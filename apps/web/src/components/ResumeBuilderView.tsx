@@ -16,6 +16,16 @@ type ResumeBuilderViewProps = {
 
 type ResourceType = "career_profile" | "resume" | "cover_letter" | "private_document";
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character] ?? character);
+}
+
 export default function ResumeBuilderView({ user, apiOnline, onNavigate }: ResumeBuilderViewProps) {
   const [resources, setResources] = useState<ApiPrivateResource[]>([]);
   const [selected, setSelected] = useState<ApiPrivateResource | null>(null);
@@ -69,6 +79,59 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     .filter(Boolean)
     .join("\n\n");
 
+  function exportPrintableDocument() {
+    const documentTitle = title.trim() || selected?.title || "My Career Document";
+    const documentSummary = composedSummary || selected?.content_summary || "";
+    if (!documentSummary.trim()) {
+      setError("Add career details or select a saved record before exporting.");
+      return;
+    }
+
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("Your browser blocked the print window. Allow pop-ups for FutureChange and try again.");
+      return;
+    }
+
+    const safeTitle = escapeHtml(documentTitle);
+    const safeSummary = escapeHtml(documentSummary);
+    const safeType = escapeHtml((title.trim() ? resourceType : selected?.resource_type ?? resourceType).replace(/_/g, " "));
+    printWindow.document.open();
+    printWindow.document.write(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${safeTitle}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 48px 24px; color: #172033; background: #fff; font: 15px/1.65 Arial, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; }
+    .eyebrow { margin: 0 0 8px; color: #6541a5; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: 0; padding-bottom: 18px; border-bottom: 3px solid #6541a5; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+    .type { margin: 12px 0 28px; color: #647084; font-size: 12px; text-transform: capitalize; }
+    .content { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.8 Arial, sans-serif; }
+    footer { margin-top: 44px; padding-top: 12px; border-top: 1px solid #d9deea; color: #778196; font-size: 10px; }
+    @page { size: A4; margin: 18mm; }
+    @media print { body { padding: 0; } main { max-width: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">FutureChange · Career Document</p>
+    <h1>${safeTitle}</h1>
+    <p class="type">${safeType}</p>
+    <section class="content">${safeSummary}</section>
+    <footer>Prepared with FutureChange. Please review all details for accuracy before sharing.</footer>
+  </main>
+  <script>window.addEventListener("load", () => window.setTimeout(() => window.print(), 300));</script>
+</body>
+</html>`);
+    printWindow.document.close();
+    printWindow.focus();
+    setError(null);
+  }
+
   async function saveResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!title.trim()) {
@@ -118,7 +181,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       </header>
 
       <div className="dev-status-banner">
-        <strong>Stage 4 Development Status:</strong> Saving and viewing structured career records is live when connected to PostgreSQL. AI rewriting, ATS keyword optimization, and binary PDF/DOCX object-storage upload services are planned Stage 4 backend capabilities and are not yet active.
+        <strong>Stage 4 Development Status:</strong> Career records save to your private vault. You can now export a clean, print-ready document and choose “Save as PDF” in your browser. AI rewriting, ATS keyword optimization, and DOCX export are not yet active.
       </div>
 
       {error && <div className="alert-error" role="alert">{error}</div>}
@@ -195,7 +258,17 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
         </section>
 
         <section className="panel-card">
-          <h2>Live Document Preview &amp; Vault</h2>
+          <div className="section-title-row">
+            <h2>Live Document Preview &amp; Vault</h2>
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              onClick={exportPrintableDocument}
+              disabled={!composedSummary.trim() && !selected?.content_summary?.trim()}
+            >
+              Export / Print PDF
+            </button>
+          </div>
           {(title || composedSummary) ? (
             <article className="resume-preview-sheet">
               <div className="meta-inline">
