@@ -575,7 +575,7 @@ export async function registerTenantRoutes(app: FastifyInstance, pool: Pool): Pr
         }>(
           `INSERT INTO individual_private_resources (owner_user_id, resource_type, title, content_summary)
            VALUES ($1, $2, $3, $4)
-           RETURNING id, resource_type, title, content_summary, created_at, updated_at`
+           RETURNING id, resource_type, title, content_summary, created_at, updated_at`,
           [user.id, request.body.resourceType, title, request.body.contentSummary ?? ""]
         );
         await client.query(
