@@ -612,6 +612,43 @@ function privateResourcePool(options: {
   return { pool, statements, RESOURCE_ID };
 }
 
+test("private resources can only be updated by their individual owner", async () => {
+  const owned = privateResourcePool({ ownerId: USER_ID });
+  const ownerApp = await appFor(owned.pool);
+  try {
+    const response = await ownerApp.inject({
+      method: "PUT",
+      url: `/private-resources/${owned.RESOURCE_ID}`,
+      headers: { cookie: "fc_session=valid-session-token" },
+      payload: { title: "Updated Resume", contentSummary: "Updated factual career summary" }
+    });
+    assert.equal(response.statusCode, 200);
+    const update = owned.statements.find(x => x.sql.includes("UPDATE individual_private_resources"));
+    assert.ok(update);
+    assert.deepEqual(update?.params, [owned.RESOURCE_ID, USER_ID, "Updated Resume", "Updated factual career summary"]);
+    assert.equal(owned.statements.some(x => x.sql.includes("private_resource.updated")), true);
+  } finally {
+    await ownerApp.close();
+  }
+
+  const otherOwned = privateResourcePool({ ownerId: "00000000-0000-4000-8000-000000000099" });
+  const otherApp = await appFor(otherOwned.pool);
+  try {
+    const response = await otherApp.inject({
+      method: "PUT",
+      url: `/private-resources/${otherOwned.RESOURCE_ID}`,
+      headers: { cookie: "fc_session=valid-session-token" },
+      payload: { title: "Unauthorized edit", contentSummary: "Must not be changed" }
+    });
+    assert.equal(response.statusCode, 404);
+    const update = otherOwned.statements.find(x => x.sql.includes("UPDATE individual_private_resources"));
+    assert.ok(update);
+    assert.deepEqual(update?.params?.slice(0, 2), [otherOwned.RESOURCE_ID, USER_ID]);
+  } finally {
+    await otherApp.close();
+  }
+});
+
 test("private resources support owner creation/listing and enforce active purpose-bound data_access_grants for organizations", async () => {
   const ORG_ID = "50000000-0000-4000-8000-000000000001";
   const OTHER_OWNER = "00000000-0000-4000-8000-000000000099";

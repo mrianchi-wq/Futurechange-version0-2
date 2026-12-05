@@ -23,6 +23,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const [resourceType, setResourceType] = useState<ResourceType>("resume");
   const [title, setTitle] = useState("");
@@ -114,6 +115,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
   }
 
   function clearDraft() {
+    setEditingId(null);
     setTitle("");
     setFullName(user?.displayName ?? "");
     setEmail(user?.email ?? "");
@@ -146,13 +148,15 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     setError(null);
     setNotice(null);
     try {
-      const res = await apiRequest<{ resource: ApiPrivateResource }>("/private-resources", {
-        body: {
-          resourceType,
-          title: title.trim(),
-          contentSummary: composedSummary
+      const res = await apiRequest<{ resource: ApiPrivateResource }>(
+        editingId ? `/private-resources/${editingId}` : "/private-resources",
+        {
+          method: editingId ? "PUT" : "POST",
+          body: editingId
+            ? { title: title.trim(), contentSummary: composedSummary }
+            : { resourceType, title: title.trim(), contentSummary: composedSummary }
         }
-      });
+      );
       if (!res.ok || !res.data?.resource) {
         setError(res.error ?? "Could not save private resource.");
         return;
@@ -161,7 +165,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       setResources(current => [saved, ...current.filter(item => item.id !== saved.id)].slice(0, 100));
       setSelected(saved);
       clearDraft();
-      setNotice("Saved to your personal vault. Your saved content is shown in the preview and remains private to your account.");
+      setNotice(editingId ? "Changes saved to your personal vault." : "Saved to your personal vault. Your saved content is shown in the preview and remains private to your account.");
     } finally {
       setBusy(false);
     }
@@ -192,10 +196,11 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       <div className="two-col-layout">
         <section className="panel-card">
           <div className="section-title-row">
-            <h2>Create Career Document</h2>
+            <h2>{editingId ? "Edit Saved Career Document" : "Create Career Document"}</h2>
             <span className="status-label">{completedSections}/6 sections</span>
           </div>
           <p className="muted-text">Use factual details only. You can leave optional sections blank and complete the document later.</p>
+          {editingId && <button type="button" className="btn-ghost-light" onClick={clearDraft}>Cancel editing</button>}
           <form className="form-stack" onSubmit={saveResource}>
             <div className="grid-2">
               <div className="field-group">
@@ -270,7 +275,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
               <span>Preview updates as you type</span>
             </div>
             <button type="submit" className="btn-primary-blue" disabled={busy || composedSummary.length > 4000}>
-              {busy ? "Saving to personal vault..." : "Save Private Career Document"}
+              {busy ? "Saving to personal vault..." : editingId ? "Update Saved Document" : "Save Private Career Document"}
             </button>
           </form>
         </section>
@@ -322,12 +327,42 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
                       <span className="mono-num">{formatDateTime(item.created_at)}</span>
                     </div>
                   </div>
-                  <button type="button" className="btn-secondary-sm" onClick={() => {
-                    setSelected(item);
-                    clearDraft();
-                  }}>
-                    Inspect
-                  </button>
+                  <div className="meta-inline">
+                    <button type="button" className="btn-secondary-sm" onClick={() => {
+                      setSelected(item);
+                      clearDraft();
+                    }}>
+                      Inspect
+                    </button>
+                    <button type="button" className="btn-secondary-sm" onClick={() => {
+                      setSelected(item);
+                      setEditingId(item.id);
+                      setResourceType(item.resource_type);
+                      setTitle(item.title);
+                      const lines = item.content_summary.split("\\n");
+                      const section = (heading: string, next: string[]) => {
+                        const start = lines.indexOf(heading);
+                        if (start < 0) return "";
+                        const end = next.map(value => lines.indexOf(value, start + 1)).filter(value => value >= 0);
+                        return lines.slice(start + 1, end.length ? Math.min(...end) : lines.length).join("\\n").trim();
+                      };
+                      const first = lines[0] ?? "";
+                      setFullName(first);
+                      setTargetRole(lines[1] ?? "");
+                      setEmail("");
+                      setPhone("");
+                      setLocation("");
+                      setProfessionalSummary(section("PROFILE", ["KEY SKILLS", "EXPERIENCE", "EDUCATION", "CERTIFICATIONS"]));
+                      setCoreSkills(section("KEY SKILLS", ["EXPERIENCE", "EDUCATION", "CERTIFICATIONS"]));
+                      setExperienceSummary(section("EXPERIENCE", ["EDUCATION", "CERTIFICATIONS"]));
+                      setEducation(section("EDUCATION", ["CERTIFICATIONS"]));
+                      setCertifications(section("CERTIFICATIONS", []));
+                      setNotice("Editing a saved record. Review the fields before updating.");
+                      setError(null);
+                    }}>
+                      Edit
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

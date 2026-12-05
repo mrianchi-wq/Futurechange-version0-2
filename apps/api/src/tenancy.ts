@@ -609,6 +609,54 @@ export async function registerTenantRoutes(app: FastifyInstance, pool: Pool): Pr
     }
   );
 
+  app.put<{ Params: { resourceId: string }; Body: { title: string; contentSummary: string } }>(
+    "/private-resources/:resourceId",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 hour" } },
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["resourceId"],
+          properties: { resourceId: { type: "string", format: "uuid" } }
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["title", "contentSummary"],
+          properties: {
+            title: { type: "string", minLength: 1, maxLength: 200 },
+            contentSummary: { type: "string", maxLength: 4000 }
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+      const title = request.body.title.trim();
+      if (!title) return reply.code(400).send({ error: "Resource title is required." });
+
+      const resource = await withUserTransaction(pool, user.id, async client => {
+        const updated = await client.query(
+          `UPDATE individual_private_resources
+              SET title = $3, content_summary = $4, updated_at = now()
+            WHERE id = $1 AND owner_user_id = $2
+            RETURNING id, resource_type, title, content_summary, created_at, updated_at`,
+          [request.params.resourceId, user.id, title, request.body.contentSummary]
+        );
+        if (!updated.rowCount) return null;
+        await client.query(
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'private_resource.updated', 'private_resource', $2, 'success')",
+          [user.id, request.params.resourceId]
+        );
+        return updated.rows[0];
+      });
+      if (!resource) return reply.code(404).send({ error: "Private resource not found for this account." });
+      return reply.send({ resource });
+    }
+  );
+
   app.get<{ Params: { resourceId: string }; Querystring: { organizationId?: string; purpose?: string } }>(
     "/private-resources/:resourceId",
     {
