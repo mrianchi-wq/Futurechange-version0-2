@@ -76,9 +76,22 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     return sections.filter(Boolean).join("\n\n");
   }, [fullName, email, phone, location, targetRole, professionalSummary, coreSkills, experienceSummary, education, certifications]);
 
-  const hasDraft = Boolean(title.trim() || composedSummary.trim());
-  const previewTitle = hasDraft ? title.trim() || "Untitled Career Document" : selected?.title ?? "Your Resume";
-  const previewContent = hasDraft ? composedSummary : selected?.content_summary ?? "";
+  const hasDraft = Boolean(
+    title.trim() ||
+    targetRole.trim() ||
+    professionalSummary.trim() ||
+    coreSkills.trim() ||
+    experienceSummary.trim() ||
+    education.trim() ||
+    certifications.trim() ||
+    phone.trim() ||
+    location.trim() ||
+    (fullName.trim() && fullName.trim() !== (user?.displayName ?? "")) ||
+    (email.trim() && email.trim() !== (user?.email ?? ""))
+  );
+  const previewLabel = hasDraft ? "Live draft" : selected ? "Saved record" : "New document preview";
+  const previewTitle = hasDraft ? title.trim() || "Untitled Career Document" : selected?.title ?? "Untitled Career Document";
+  const previewContent = hasDraft ? composedSummary : selected?.content_summary ?? composedSummary;
   const previewType = hasDraft ? resourceType : selected?.resource_type ?? resourceType;
   const completedSections = [
     fullName.trim(),
@@ -262,7 +275,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
           </div>
           <article className="resume-preview-sheet resume-print-sheet">
             <div className="meta-inline">
-              <span>{hasDraft ? "Live draft" : "Saved record"}</span>
+              <span>{previewLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{previewType.replace(/_/g, " ")}</span>
               {!hasDraft && selected && (
