@@ -2658,3 +2658,64 @@ button:disabled {
     animation: none !important;
   }
 }
+
+
+/* Resume / career document export */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .resume-print-sheet,
+  .resume-print-sheet * {
+    visibility: visible !important;
+  }
+
+  .resume-print-sheet {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    overflow: visible !important;
+  }
+
+  .resume-print-sheet h3 {
+    margin: 12px 0 18px !important;
+    color: #111111 !important;
+    font-size: 22pt !important;
+  }
+
+  .resume-print-sheet .meta-inline {
+    color: #555555 !important;
+    font-size: 9pt !important;
+  }
+
+  .resume-print-sheet .resume-summary-pre {
+    margin-top: 14px !important;
+    color: #222222 !important;
+    font-size: 10.5pt !important;
+    line-height: 1.55 !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+  }
+}
