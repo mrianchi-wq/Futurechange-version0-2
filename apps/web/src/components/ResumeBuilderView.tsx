@@ -37,6 +37,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
   const [experienceSummary, setExperienceSummary] = useState("");
   const [education, setEducation] = useState("");
   const [certifications, setCertifications] = useState("");
+  const [targetJobDescription, setTargetJobDescription] = useState("");
 
   const loadResources = useCallback(async () => {
     setLoading(true);
@@ -102,6 +103,19 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     experienceSummary.trim(),
     education.trim()
   ].filter(Boolean).length;
+  const keywordCoverage = useMemo(() => {
+    const terms = Array.from(new Set(
+      targetJobDescription.toLowerCase().match(/[a-z][a-z0-9+#.-]{3,}/g) ?? []
+    )).filter(term => !new Set(["with", "from", "this", "that", "will", "your", "have", "work", "role", "team", "year", "years", "what", "when", "where", "into", "about", "their", "they", "them", "you", "our", "theirs", "able", "must", "should"]).has(term)).slice(0, 60);
+    const resumeText = composedSummary.toLowerCase();
+    const matched = terms.filter(term => resumeText.includes(term));
+    return {
+      total: terms.length,
+      matched,
+      missing: terms.filter(term => !resumeText.includes(term)).slice(0, 12),
+      percent: terms.length ? Math.round((matched.length / terms.length) * 100) : 0
+    };
+  }, [targetJobDescription, composedSummary]);
 
   if (!user) {
     return (
@@ -187,7 +201,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       </header>
 
       <div className="dev-status-banner">
-        <strong>Current capability:</strong> This version formats the information you provide and stores it in your personal vault. It does not invent employment history or provide AI/ATS scoring. PDF export uses your browser’s print dialog; choose “Save as PDF” where available.
+        <strong>Current capability:</strong> Build, edit, save and print your resume privately. The job-description checker below is a local keyword coverage aid, not a guarantee of ATS ranking or an AI assessment.
       </div>
 
       {error && <div className="alert-error" role="alert">{error}</div>}
@@ -302,6 +316,25 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
             <h3>{previewTitle}</h3>
             <pre className="resume-summary-pre">{previewContent || "Add your details to see the document preview."}</pre>
           </article>
+
+          <hr className="hairline-divider" />
+
+          <section className="form-stack" aria-label="Job description keyword coverage">
+            <h3>Job Description Keyword Check</h3>
+            <p className="muted-text">Paste a job description to compare its important terms with this resume draft. This runs in your browser and does not upload the job description.</p>
+            <div className="field-group">
+              <label htmlFor="rb-job-description">Target job description</label>
+              <textarea id="rb-job-description" rows={5} maxLength={8000} value={targetJobDescription} onChange={event => setTargetJobDescription(event.target.value)} placeholder="Paste the job requirements here..." />
+            </div>
+            {targetJobDescription.trim() && (
+              <div className="alert-info" role="status">
+                <strong>Keyword coverage: {keywordCoverage.percent}%</strong>
+                <p>{keywordCoverage.matched.length} of {keywordCoverage.total} distinct role keywords appear in the current resume text.</p>
+                {keywordCoverage.missing.length > 0 && <p><strong>Consider addressing where truthful:</strong> {keywordCoverage.missing.join(", ")}</p>}
+                {keywordCoverage.total === 0 && <p>No relevant keywords were detected in the pasted description.</p>}
+              </div>
+            )}
+          </section>
 
           <hr className="hairline-divider" />
 
