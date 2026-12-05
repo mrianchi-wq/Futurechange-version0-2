@@ -58,8 +58,8 @@ export default function PersistentAiAssistant({
       if (response.status === "ok") {
         setHistory(previous => [
           ...previous,
-          { role: "user", content: trimmed },
-          { role: "assistant", content: response.message }
+          { role: "user" as const, content: trimmed },
+          { role: "assistant" as const, content: response.message }
         ].slice(-24));
       }
       setDrawerOpen(true);
