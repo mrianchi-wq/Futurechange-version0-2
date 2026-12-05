@@ -27,7 +27,7 @@ function fixture(options: { authenticated?: boolean; permissionFound?: boolean; 
           // No matching row means this application does not belong to the authenticated applicant.
           return { rows: [], rowCount: 0 };
         }
-        if (sql.includes("FROM job_vacancies v") && sql.includes("JOIN job_source_registry")) {
+        if (sql.includes("FROM job_vacancies v") && sql.includes("JOIN job_source_registry") && sql.includes("v.external_job_id")) {
           return options.vacancyFound === false
             ? { rows: [], rowCount: 0 }
             : { rows: [{
