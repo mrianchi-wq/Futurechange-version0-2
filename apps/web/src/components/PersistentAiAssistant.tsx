@@ -16,6 +16,7 @@ type ComposerEntry = {
   prompt: string;
   response: AssistantResponseResult;
 };
+type ChatTurn = { role: "user" | "assistant"; content: string };
 
 export default function PersistentAiAssistant({
   user,
@@ -28,6 +29,7 @@ export default function PersistentAiAssistant({
   const [busy, setBusy] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [latestEntry, setLatestEntry] = useState<ComposerEntry | null>(null);
+  const [history, setHistory] = useState<ChatTurn[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   function autoResize(el: HTMLTextAreaElement) {
@@ -45,13 +47,21 @@ export default function PersistentAiAssistant({
         currentView,
         viewLabel,
         user,
-        apiOnline
+        apiOnline,
+        history
       });
       setLatestEntry({
         id: `${Date.now()}`,
         prompt: trimmed,
         response
       });
+      if (response.status === "ok") {
+        setHistory(previous => [
+          ...previous,
+          { role: "user", content: trimmed },
+          { role: "assistant", content: response.message }
+        ].slice(-24));
+      }
       setDrawerOpen(true);
       setInput("");
       if (textareaRef.current) {
