@@ -349,9 +349,10 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
                       const first = lines[0] ?? "";
                       setFullName(first);
                       setTargetRole(lines[1] ?? "");
-                      setEmail("");
-                      setPhone("");
-                      setLocation("");
+                      const contact = (lines[2] ?? "").split(" · ");
+                      setEmail(contact.find(value => value.includes("@")) ?? "");
+                      setPhone(contact.find(value => /^\\+?[0-9 ()-]{7,}$/.test(value)) ?? "");
+                      setLocation(contact.filter(value => value !== (contact.find(item => item.includes("@")) ?? "") && value !== (contact.find(item => /^\\+?[0-9 ()-]{7,}$/.test(item)) ?? "")).join(" · "));
                       setProfessionalSummary(section("PROFILE", ["KEY SKILLS", "EXPERIENCE", "EDUCATION", "CERTIFICATIONS"]));
                       setCoreSkills(section("KEY SKILLS", ["EXPERIENCE", "EDUCATION", "CERTIFICATIONS"]));
                       setExperienceSummary(section("EXPERIENCE", ["EDUCATION", "CERTIFICATIONS"]));

@@ -563,6 +563,11 @@ function privateResourcePool(options: {
     connect: async () => ({
       query: async (sql: string, params?: unknown[]) => {
         statements.push({ sql, params });
+        if (sql.includes("UPDATE individual_private_resources")) {
+          return params?.[1] === OWNER_ID
+            ? { rows: [{ id: RESOURCE_ID, resource_type: "resume", title: params?.[2], content_summary: params?.[3], created_at: "2026-11-29T12:00:00Z", updated_at: "2026-11-29T12:05:00Z" }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
+        }
         if (sql.includes("INSERT INTO individual_private_resources")) {
           return {
             rows: [{
