@@ -113,6 +113,20 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     );
   }
 
+  function clearDraft() {
+    setTitle("");
+    setFullName(user?.displayName ?? "");
+    setEmail(user?.email ?? "");
+    setPhone("");
+    setLocation("");
+    setTargetRole("");
+    setProfessionalSummary("");
+    setCoreSkills("");
+    setExperienceSummary("");
+    setEducation("");
+    setCertifications("");
+  }
+
   async function saveResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!title.trim()) {
@@ -146,12 +160,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
       const saved = res.data.resource;
       setResources(current => [saved, ...current.filter(item => item.id !== saved.id)].slice(0, 100));
       setSelected(saved);
-      setTitle("");
-      setProfessionalSummary("");
-      setCoreSkills("");
-      setExperienceSummary("");
-      setEducation("");
-      setCertifications("");
+      clearDraft();
       setNotice("Saved to your personal vault. Your saved content is shown in the preview and remains private to your account.");
     } finally {
       setBusy(false);
@@ -315,12 +324,7 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
                   </div>
                   <button type="button" className="btn-secondary-sm" onClick={() => {
                     setSelected(item);
-                    setTitle("");
-                    setProfessionalSummary("");
-                    setCoreSkills("");
-                    setExperienceSummary("");
-                    setEducation("");
-                    setCertifications("");
+                    clearDraft();
                   }}>
                     Inspect
                   </button>
