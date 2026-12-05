@@ -61,17 +61,6 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     if (!email && user?.email) setEmail(user.email);
   }, [user, fullName, email]);
 
-  if (!user) {
-    return (
-      <AuthRequiredCard
-        areaTitle="AI Resume Builder & Career Profile"
-        description="Sign in to create and manage individual-owned resumes, career profiles, and cover letters in your personal vault."
-        apiOnline={apiOnline}
-        onNavigate={onNavigate}
-      />
-    );
-  }
-
   const composedSummary = useMemo(() => {
     const contact = [email.trim(), phone.trim(), location.trim()].filter(Boolean).join(" · ");
     const sections = [
@@ -99,6 +88,17 @@ export default function ResumeBuilderView({ user, apiOnline, onNavigate }: Resum
     experienceSummary.trim(),
     education.trim()
   ].filter(Boolean).length;
+
+  if (!user) {
+    return (
+      <AuthRequiredCard
+        areaTitle="AI Resume Builder & Career Profile"
+        description="Sign in to create and manage individual-owned resumes, career profiles, and cover letters in your personal vault."
+        apiOnline={apiOnline}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   async function saveResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
