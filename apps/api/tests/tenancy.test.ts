@@ -565,7 +565,14 @@ function privateResourcePool(options: {
         statements.push({ sql, params });
         if (sql.includes("INSERT INTO individual_private_resources")) {
           return {
-            rows: [{ id: RESOURCE_ID, resource_type: params?.[1], title: params?.[2], created_at: "2026-11-29T12:00:00Z" }],
+            rows: [{
+              id: RESOURCE_ID,
+              resource_type: params?.[1],
+              title: params?.[2],
+              content_summary: params?.[3],
+              created_at: "2026-11-29T12:00:00Z",
+              updated_at: "2026-11-29T12:00:00Z"
+            }],
             rowCount: 1
           };
         }
@@ -620,6 +627,8 @@ test("private resources support owner creation/listing and enforce active purpos
     });
     assert.equal(created.statusCode, 201);
     assert.equal(created.json().resource.title, "My Resume");
+    assert.equal(created.json().resource.content_summary, "Summary");
+    assert.equal(created.json().resource.updated_at, "2026-11-29T12:00:00Z");
 
     const listed = await ownerApp.inject({
       method: "GET",
