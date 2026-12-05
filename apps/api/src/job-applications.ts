@@ -224,6 +224,131 @@ export async function registerJobApplicationRoutes(app: FastifyInstance, pool: P
     }
   );
 
+  app.post<{ Body: { vacancyId: string } }>(
+    "/job-applications/drafts",
+    {
+      config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["vacancyId"],
+          properties: { vacancyId: { type: "string", format: "uuid" } }
+        }
+      }
+    },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+
+      const result = await withUserTransaction(pool, user.id, async client => {
+        const vacancyResult = await client.query<{
+          id: string;
+          source_key: string;
+          external_job_id: string;
+          title: string;
+          employer_name: string;
+          location: string | null;
+          job_url: string;
+        }>(
+          `SELECT v.id, v.source_key, v.external_job_id, v.title, v.employer_name, v.location, v.job_url
+             FROM job_vacancies v
+             JOIN job_source_registry s ON s.source_key = v.source_key
+            WHERE v.id = $1
+              AND v.status = 'open'
+              AND s.status = 'approved'
+              AND s.terms_reviewed_at IS NOT NULL
+              AND v.source_verified_at >= now() - interval '30 days'
+              AND (v.expires_at IS NULL OR v.expires_at > now())
+            LIMIT 1`,
+          [request.body.vacancyId]
+        );
+        const vacancy = vacancyResult.rows[0];
+        if (!vacancy) return { kind: "not_found" as const };
+
+        // A stable applicant/vacancy key makes repeated taps idempotent.
+        // Saving a draft never grants permission to submit an application.
+        const idempotencyKey = `manual-draft:${vacancy.id}`;
+        const inserted = await client.query<{
+          id: string;
+          job_title: string;
+          employer_name: string | null;
+          job_location: string | null;
+          job_url: string | null;
+          status: string;
+          submission_mode: string;
+          updated_at: string;
+        }>(
+          `INSERT INTO job_application_records
+             (applicant_user_id, source_key, external_job_id, job_title, employer_name,
+              job_location, job_url, status, submission_mode, idempotency_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', 'manual', $8)
+           ON CONFLICT (applicant_user_id, idempotency_key) DO NOTHING
+           RETURNING id, job_title, employer_name, job_location, job_url, status,
+                     submission_mode, updated_at`,
+          [
+            user.id,
+            vacancy.source_key,
+            vacancy.external_job_id,
+            vacancy.title,
+            vacancy.employer_name,
+            vacancy.location,
+            vacancy.job_url,
+            idempotencyKey
+          ]
+        );
+        const created = inserted.rows[0];
+        if (created) {
+          await client.query(
+            `INSERT INTO job_application_events
+              (application_id, applicant_user_id, event_type, to_status, source_key, details)
+             VALUES ($1, $2, 'draft_saved', 'draft', $3, $4::jsonb)`,
+            [created.id, user.id, vacancy.source_key, JSON.stringify({ vacancyId: vacancy.id, submissionEnabled: false })]
+          );
+          await client.query(
+            `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome)
+             VALUES ($1, 'job_application.draft_saved', 'job_application', $2, 'success')`,
+            [user.id, created.id]
+          );
+          return { kind: "created" as const, application: created };
+        }
+
+        const existing = await client.query<{
+          id: string;
+          job_title: string;
+          employer_name: string | null;
+          job_location: string | null;
+          job_url: string | null;
+          status: string;
+          submission_mode: string;
+          updated_at: string;
+        }>(
+          `SELECT id, job_title, employer_name, job_location, job_url, status,
+                  submission_mode, updated_at
+             FROM job_application_records
+            WHERE applicant_user_id = $1 AND idempotency_key = $2
+            LIMIT 1`,
+          [user.id, idempotencyKey]
+        );
+        return existing.rows[0]
+          ? { kind: "existing" as const, application: existing.rows[0] }
+          : { kind: "conflict" as const };
+      });
+
+      if (result.kind === "not_found") {
+        return reply.code(404).send({ error: "This vacancy is no longer available from an approved, recently verified source." });
+      }
+      if (result.kind === "conflict") {
+        return reply.code(409).send({ error: "The draft could not be confirmed. Refresh the application tracker and try again." });
+      }
+      return reply.code(result.kind === "created" ? 201 : 200).send({
+        application: result.application,
+        created: result.kind === "created",
+        submissionEnabled: false
+      });
+    }
+  );
+
   app.get<{ Querystring: { status?: string } }>(
     "/job-applications",
     {

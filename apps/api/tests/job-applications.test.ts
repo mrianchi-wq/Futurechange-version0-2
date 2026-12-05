@@ -7,8 +7,9 @@ import { JOB_AGENT_CONSENT_VERSION, registerJobApplicationRoutes } from "../src/
 
 const USER_ID = "00000000-0000-4000-8000-000000000001";
 const PERMISSION_ID = "10000000-0000-4000-8000-000000000001";
+const VACANCY_ID = "20000000-0000-4000-8000-000000000001";
 
-function fixture(options: { authenticated?: boolean; permissionFound?: boolean; preferencesFound?: boolean; approvedSources?: boolean } = {}) {
+function fixture(options: { authenticated?: boolean; permissionFound?: boolean; preferencesFound?: boolean; approvedSources?: boolean; vacancyFound?: boolean; existingDraft?: boolean } = {}) {
   const statements: Array<{ sql: string; params?: unknown[] }> = [];
   const pool = {
     query: async (sql: string) => {
@@ -25,6 +26,35 @@ function fixture(options: { authenticated?: boolean; permissionFound?: boolean; 
         if (sql.includes("SELECT id FROM job_application_records")) {
           // No matching row means this application does not belong to the authenticated applicant.
           return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("FROM job_vacancies v") && sql.includes("JOIN job_source_registry")) {
+          return options.vacancyFound === false
+            ? { rows: [], rowCount: 0 }
+            : { rows: [{
+                id: VACANCY_ID, source_key: "partner-board", external_job_id: "job-123",
+                title: "Recruitment Coordinator", employer_name: "Example Employer",
+                location: "Remote", job_url: "https://jobs.example.test/job-123"
+              }], rowCount: 1 };
+        }
+        if (sql.includes("INSERT INTO job_application_records")) {
+          return options.existingDraft
+            ? { rows: [], rowCount: 0 }
+            : { rows: [{
+                id: "30000000-0000-4000-8000-000000000001",
+                job_title: "Recruitment Coordinator", employer_name: "Example Employer",
+                job_location: "Remote", job_url: "https://jobs.example.test/job-123",
+                status: "draft", submission_mode: "manual", updated_at: "2026-12-05T00:00:00.000Z"
+              }], rowCount: 1 };
+        }
+        if (sql.includes("SELECT id, job_title, employer_name") && sql.includes("idempotency_key")) {
+          return options.existingDraft
+            ? { rows: [{
+                id: "30000000-0000-4000-8000-000000000001",
+                job_title: "Recruitment Coordinator", employer_name: "Example Employer",
+                job_location: "Remote", job_url: "https://jobs.example.test/job-123",
+                status: "draft", submission_mode: "manual", updated_at: "2026-12-05T00:00:00.000Z"
+              }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
         }
         if (sql.includes("SELECT preferences FROM applicant_job_search_preferences")) {
           return options.preferencesFound
@@ -322,5 +352,88 @@ test("GET /job-applications/automation-permissions is read-only and performs no 
     });
     assert.equal(response.statusCode, 200);
     assert.equal(stub.statements.some(s => s.sql.includes("UPDATE applicant_automation_permissions")), false);
+  } finally { await app.close(); }
+});
+
+test("saving a verified vacancy creates an applicant-owned manual draft without submission consent", async () => {
+  const stub = fixture();
+  const app = await appFor(stub.pool);
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/job-applications/drafts",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: { vacancyId: VACANCY_ID }
+    });
+    assert.equal(response.statusCode, 201);
+    assert.equal(response.json().application.status, "draft");
+    assert.equal(response.json().application.submission_mode, "manual");
+    assert.equal(response.json().submissionEnabled, false);
+    const insert = stub.statements.find(x => x.sql.includes("INSERT INTO job_application_records"));
+    assert.ok(insert);
+    assert.equal(insert?.params?.[0], USER_ID);
+    assert.equal(insert?.params?.[1], "partner-board");
+    assert.equal(insert?.params?.[7], `manual-draft:${VACANCY_ID}`);
+    assert.ok(stub.statements.some(x => x.sql.includes("draft_saved")));
+    assert.ok(stub.statements.some(x => x.sql.includes("job_application.draft_saved")));
+    assert.equal(stub.statements.some(x => x.sql.includes("applicant_automation_permissions")), false);
+  } finally { await app.close(); }
+});
+
+test("saving a vacancy requires authentication and a currently approved verified source", async () => {
+  const unauthenticated = fixture({ authenticated: false });
+  const deniedApp = await appFor(unauthenticated.pool);
+  try {
+    const denied = await deniedApp.inject({
+      method: "POST", url: "/job-applications/drafts", payload: { vacancyId: VACANCY_ID }
+    });
+    assert.equal(denied.statusCode, 401);
+    assert.equal(unauthenticated.statements.length, 0);
+  } finally { await deniedApp.close(); }
+
+  const unavailable = fixture({ vacancyFound: false });
+  const app = await appFor(unavailable.pool);
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/job-applications/drafts",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: { vacancyId: VACANCY_ID }
+    });
+    assert.equal(response.statusCode, 404);
+    assert.equal(unavailable.statements.some(x => x.sql.includes("INSERT INTO job_application_records")), false);
+  } finally { await app.close(); }
+});
+
+test("saving the same vacancy twice returns the existing draft without duplicating events", async () => {
+  const stub = fixture({ existingDraft: true });
+  const app = await appFor(stub.pool);
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/job-applications/drafts",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: { vacancyId: VACANCY_ID }
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().created, false);
+    assert.equal(response.json().application.status, "draft");
+    assert.equal(stub.statements.some(x => x.sql.includes("INSERT INTO job_application_events")), false);
+    assert.equal(stub.statements.some(x => x.sql.includes("job_application.draft_saved")), false);
+  } finally { await app.close(); }
+});
+
+test("draft endpoint rejects malformed vacancy identifiers", async () => {
+  const stub = fixture();
+  const app = await appFor(stub.pool);
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/job-applications/drafts",
+      headers: { cookie: "fc_session=valid-session" },
+      payload: { vacancyId: "not-a-uuid" }
+    });
+    assert.equal(response.statusCode, 400);
+    assert.equal(stub.statements.length, 0);
   } finally { await app.close(); }
 });

@@ -68,6 +68,7 @@ type SearchPreferences = {
 
 const STATUS_FILTERS = [
   { key: "", label: "All" },
+  { key: "draft", label: "Drafts" },
   { key: "submitted", label: "Submitted" },
   { key: "under_review", label: "Under Review" },
   { key: "interview_requested", label: "Interview" },
@@ -96,6 +97,8 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
   const [events, setEvents] = useState<ApplicationEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -201,6 +204,28 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
       setEvents(res.data.events);
     } else {
       setEvents([]);
+    }
+  }
+
+  async function saveVacancyDraft(vacancyId: string) {
+    setSavingDraftId(vacancyId);
+    setDraftNotice(null);
+    setError(null);
+    try {
+      const res = await apiRequest<{ application: JobApplication; created: boolean; submissionEnabled: false }>(
+        "/job-applications/drafts",
+        { body: { vacancyId } }
+      );
+      if (!res.ok) {
+        setError(res.error ?? "Could not save this vacancy to your application tracker.");
+        return;
+      }
+      setDraftNotice(res.data?.created
+        ? "Vacancy saved as a draft in your personal application tracker. Nothing was submitted."
+        : "This vacancy is already in your application tracker.");
+      await loadData();
+    } finally {
+      setSavingDraftId(null);
     }
   }
 
@@ -314,6 +339,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
       </section>
 
       {error && <div className="alert-error" role="alert">{error}</div>}
+      {draftNotice && <div className="alert-success" role="status">{draftNotice}</div>}
 
       <div className="two-col-layout">
         <section className="panel-card">
@@ -371,6 +397,16 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
                         </a>
                       </>
                     )}
+                  </div>
+                  <div className="action-row">
+                    <button
+                      type="button"
+                      className="btn-secondary-sm"
+                      onClick={() => saveVacancyDraft(item.vacancy.id)}
+                      disabled={savingDraftId === item.vacancy.id}
+                    >
+                      {savingDraftId === item.vacancy.id ? "Saving draft..." : "Save to application tracker"}
+                    </button>
                   </div>
                 </article>
               );
