@@ -99,6 +99,7 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
   const [error, setError] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
+  const [liveSearching, setLiveSearching] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -229,6 +230,31 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
     }
   }
 
+
+  async function searchLiveJobs() {
+    setLiveSearching(true);
+    setError(null);
+    setMatchNotice(null);
+    try {
+      const result = await apiRequest<{ matches: JobMatch[]; sourceApproved: boolean; message?: string; count?: number }>(
+        "/job-search/live-matches"
+      );
+      if (!result.ok) {
+        setError(result.error ?? "Live job search could not be completed.");
+        return;
+      }
+      if (!result.data?.sourceApproved) {
+        setMatches([]);
+        setMatchNotice(result.data?.message ?? "This live job source is not yet approved.");
+        return;
+      }
+      setMatches(result.data?.matches ?? []);
+      setMatchNotice(`Live source checked. ${result.data?.count ?? 0} matching vacancies found. Applications have not been submitted.`);
+    } finally {
+      setLiveSearching(false);
+    }
+  }
+
   if (!user) {
     return (
       <AuthRequiredCard
@@ -250,9 +276,14 @@ export default function JobDiscoveryView({ user, apiOnline, onNavigate }: JobDis
             Search preferences and application tracking are separate from advance permission for automated applications.
           </p>
         </div>
-        <button type="button" className="btn-primary-gold" onClick={() => onNavigate("job-agent")}>
-          Application Agent Settings
-        </button>
+        <div className="choice-row">
+          <button type="button" className="btn-secondary" onClick={() => void searchLiveJobs()} disabled={liveSearching || !preferencesConfigured}>
+            {liveSearching ? "Searching live jobs…" : "Search Live Jobs"}
+          </button>
+          <button type="button" className="btn-primary-gold" onClick={() => onNavigate("job-agent")}>
+            Application Agent Settings
+          </button>
+        </div>
       </header>
 
       <div className="dev-status-banner">

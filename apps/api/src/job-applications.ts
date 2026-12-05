@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { loadSession } from "./auth.js";
 import { withUserTransaction } from "./tenant-context.js";
 import { rankVacancies, type JobMatchScope, type VacancyCandidate } from "./job-matching.js";
+import { searchRemotiveJobs } from "./job-source-integrations.js";
 
 export const JOB_AGENT_CONSENT_VERSION = "advance-application-v1";
 
@@ -154,6 +155,81 @@ export async function registerJobApplicationRoutes(app: FastifyInstance, pool: P
         );
       });
       return reply.code(204).send();
+    }
+  );
+
+
+  app.get(
+    "/job-search/live-matches",
+    { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const user = await loadSession(pool, request);
+      if (!user) return reply.code(401).send({ error: "Authentication required." });
+
+      const preferences = await withUserTransaction(pool, user.id, async client => {
+        const saved = await client.query(
+          "SELECT preferences FROM applicant_job_search_preferences WHERE applicant_user_id = $1",
+          [user.id]
+        );
+        return saved.rows[0]?.preferences as JobMatchScope | undefined;
+      });
+      if (!preferences) {
+        return reply.code(400).send({ error: "Save your job-search preferences before searching live vacancies." });
+      }
+
+      // The source is usable only after an explicit terms review and approval.
+      const source = await pool.query(
+        `SELECT source_key FROM job_source_registry
+          WHERE source_key = 'remotive' AND status = 'approved'
+            AND terms_reviewed_at IS NOT NULL AND approved_at IS NOT NULL`
+      );
+      if (!source.rowCount) {
+        return reply.send({
+          sourceApproved: false,
+          matches: [],
+          message: "The Remotive public job feed is awaiting source and terms approval."
+        });
+      }
+
+      try {
+        const searchTerms = [...preferences.jobTitles, ...preferences.keywords].slice(0, 12).join(" ");
+        const liveJobs = await searchRemotiveJobs(searchTerms);
+        const now = new Date().toISOString();
+        const candidates: VacancyCandidate[] = liveJobs.map(job => ({
+          id: String(job.id),
+          source_key: "remotive",
+          title: job.title,
+          employer_name: job.company_name,
+          location: job.candidate_required_location || "Remote",
+          work_mode: "remote",
+          employment_type: job.job_type.replace(/_/g, "-"),
+          description: job.description,
+          keywords: job.category ? [job.category] : [],
+          salary_min: null,
+          salary_currency: null,
+          job_url: job.url,
+          source_verified_at: now
+        }));
+        const matches = rankVacancies(
+          { ...preferences, approvedSources: ["remotive"] },
+          candidates
+        ).slice(0, 30).map(match => ({
+          vacancy: match.vacancy,
+          matchScore: match.score,
+          matchReasons: match.reasons
+        }));
+        return reply.send({
+          sourceApproved: true,
+          source: "remotive",
+          matches,
+          count: matches.length,
+          checkedAt: now,
+          submissionEnabled: false
+        });
+      } catch {
+        request.log.warn("Live job source request failed");
+        return reply.code(502).send({ error: "The live job source is temporarily unavailable. Your saved applications are unchanged." });
+      }
     }
   );
 
