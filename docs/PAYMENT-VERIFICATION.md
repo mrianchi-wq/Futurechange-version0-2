@@ -35,9 +35,9 @@ If the customer closes checkout before the browser callback, the authenticated v
 
 ### Duplicate and out-of-order webhook protection
 
-Each signed Razorpay delivery is recorded in the tenant-scoped `payment_webhook_events` inbox before its payment-order state is changed. The preferred deduplication key is Razorpay's `x-razorpay-event-id` header; when that header is absent, the SHA-256 hash of the exact signed request bytes is used as a deterministic fallback. The database enforces a unique provider/event key, so retries do not repeat payment-state changes or duplicate audit entries.
+Each signed Razorpay delivery is recorded in the tenant-scoped `payment_webhook_events` inbox before its payment-order state is changed. Razorpay's `x-razorpay-event-id` header is recorded as a delivery identifier, but it is not itself covered by the body HMAC. Therefore the database enforces uniqueness on both the provider/event ID and the SHA-256 hash of the exact signed request bytes. Exact-body replays remain deduplicated even if an intermediary changes the unsigned event-ID header; when the header is absent, the payload hash is also used as the deterministic event key. Retries do not repeat payment-state changes or duplicate audit entries.
 
-The inbox stores only event metadata and a payload hash, not the raw payment payload. It is protected by forced row-level security. Reuse of an event ID with different payload/order data, or a captured event that conflicts with an already-associated payment ID, is flagged for review and rejected. A late `payment.failed` delivery cannot downgrade an order already carrying a captured payment ID into a failed state. Captured events remain pending until provider API confirmation.
+The inbox stores only event metadata and a payload hash, not the raw payment payload. It is protected by forced row-level security. Reuse of an event ID with different payload/order data, or a captured event that conflicts with an already-associated payment ID, is flagged for review and rejected. A late `payment.failed` delivery cannot downgrade an order already carrying a captured payment ID into a failed state, and a captured delivery cannot reopen an already refunded or reversed order. Captured events remain pending until provider API confirmation.
 
 ## Owner reporting
 
