@@ -76,6 +76,11 @@ BEGIN
     RAISE EXCEPTION 'Restricted runtime role futurechange_app is missing or overly privileged';
   END IF;
 
+  IF has_column_privilege('futurechange_app', 'public.payment_webhook_events', 'provider_event_id', 'UPDATE')
+     OR NOT has_column_privilege('futurechange_app', 'public.payment_webhook_events', 'processing_status', 'UPDATE') THEN
+    RAISE EXCEPTION 'Webhook runtime permissions must allow only processing-state updates, not event identity changes';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1
       FROM pg_proc p
