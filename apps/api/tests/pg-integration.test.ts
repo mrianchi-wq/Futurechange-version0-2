@@ -1368,6 +1368,17 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         "provider_payout_updated_at"
       ]);
 
+      const webhookOwnerColumn = await adminPool.query(
+        `SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'financial_provider_webhook_events'
+            AND column_name = 'user_id'`
+      );
+      assert.equal(webhookOwnerColumn.rowCount, 1);
+      const withdrawalOwnerLookup = await adminPool.query(
+        "SELECT to_regprocedure('public.lookup_withdrawal_owner(text)') AS fn"
+      );
+      assert.equal(withdrawalOwnerLookup.rows[0]?.fn, "lookup_withdrawal_owner(text)");
+
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
         `INSERT INTO app_users (email, display_name)
