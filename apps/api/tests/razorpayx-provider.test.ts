@@ -36,7 +36,8 @@ testCase("RazorpayX creates a payout with provider idempotency and validates its
     RAZORPAYX_KEY_ID: "placeholder",
     RAZORPAYX_KEY_SECRET: "placeholder",
     RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder",
-    RAZORPAYX_WEBHOOK_SECRET: "placeholder"
+    RAZORPAYX_WEBHOOK_SECRET: "placeholder",
+    RAZORPAYX_LIVE_PAYOUTS_ENABLED: "true"
   }, async () => {
     let requestUrl = "";
     let requestHeaders = new Headers();
@@ -63,7 +64,8 @@ testCase("RazorpayX creates a payout with provider idempotency and validates its
 testCase("RazorpayX rejects invalid payout amounts and idempotency keys before network calls", async () => {
   await withRazorpayXEnv({
     RAZORPAYX_KEY_ID: "placeholder", RAZORPAYX_KEY_SECRET: "placeholder",
-    RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder", RAZORPAYX_WEBHOOK_SECRET: "placeholder"
+    RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder", RAZORPAYX_WEBHOOK_SECRET: "placeholder",
+    RAZORPAYX_LIVE_PAYOUTS_ENABLED: "true"
   }, async () => {
     await assert.rejects(createRazorpayXPayout({ fundAccountId: "fa_123456789", amountPaise: 99, mode: "UPI", referenceId: "FC-1", idempotencyKey: "fcw_1234" }), /at least ₹1/);
     await assert.rejects(createRazorpayXPayout({ fundAccountId: "fa_123456789", amountPaise: 100, mode: "UPI", referenceId: "FC-1", idempotencyKey: "bad:key" }), /idempotency key/);
@@ -73,7 +75,8 @@ testCase("RazorpayX rejects invalid payout amounts and idempotency keys before n
 testCase("RazorpayX validation only returns provider-supplied beneficiary status", async () => {
   await withRazorpayXEnv({
     RAZORPAYX_KEY_ID: "placeholder", RAZORPAYX_KEY_SECRET: "placeholder",
-    RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder", RAZORPAYX_WEBHOOK_SECRET: "placeholder"
+    RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder", RAZORPAYX_WEBHOOK_SECRET: "placeholder",
+    RAZORPAYX_LIVE_VALIDATION_ENABLED: "true"
   }, async () => {
     let body: Record<string, unknown> = {};
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
