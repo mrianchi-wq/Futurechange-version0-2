@@ -1028,8 +1028,16 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
 
       // Exercise the actual signed webhook route: exact retries deduplicate, event-ID collisions reject,
       // and a late failure event cannot downgrade a payment already awaiting captured-payment verification.
-      const previousWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+      const previousGatewayEnv = {
+        mode: process.env.PAYMENT_GATEWAY_MODE,
+        keyId: process.env.RAZORPAY_KEY_ID,
+        keySecret: process.env.RAZORPAY_KEY_SECRET,
+        webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET
+      };
       const webhookSecret = "razorpay-webhook-integration-secret";
+      process.env.PAYMENT_GATEWAY_MODE = "sandbox";
+      process.env.RAZORPAY_KEY_ID = "rzp_test_integration_key";
+      process.env.RAZORPAY_KEY_SECRET = "razorpay-test-integration-secret";
       process.env.RAZORPAY_WEBHOOK_SECRET = webhookSecret;
       try {
         const capturedBody = JSON.stringify({
@@ -1108,8 +1116,14 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         assert.equal(webhookOrderState.status, "pending_verification");
         assert.equal(webhookOrderState.provider_payment_id, "pay_webhook_integration_123");
       } finally {
-        if (previousWebhookSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
-        else process.env.RAZORPAY_WEBHOOK_SECRET = previousWebhookSecret;
+        if (previousGatewayEnv.mode === undefined) delete process.env.PAYMENT_GATEWAY_MODE;
+        else process.env.PAYMENT_GATEWAY_MODE = previousGatewayEnv.mode;
+        if (previousGatewayEnv.keyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+        else process.env.RAZORPAY_KEY_ID = previousGatewayEnv.keyId;
+        if (previousGatewayEnv.keySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+        else process.env.RAZORPAY_KEY_SECRET = previousGatewayEnv.keySecret;
+        if (previousGatewayEnv.webhookSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        else process.env.RAZORPAY_WEBHOOK_SECRET = previousGatewayEnv.webhookSecret;
       }
 
       // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
