@@ -1195,91 +1195,18 @@ export async function registerFinanceRoutes(
     }
   );
 
-  // 7. Verify Indian bank account (sandbox penny-drop / live adapter)
+  // 7. Bank ownership verification is fail-closed until a real RazorpayX/approved
+  // verification adapter is configured and provider-confirmed results are persisted.
+  // Synthetic sandbox references must never mark a beneficiary as verified.
   app.post<{ Params: { id: string } }>(
     "/finance/bank-accounts/:id/verify",
     { config: { rateLimit: { max: 15, timeWindow: "1 hour" } } },
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-      if (gateway.isBankVerificationConfigured() === false && process.env.NODE_ENV === "production") {
-        return reply.code(503).send({ error: "Live bank verification provider is not configured." });
-      }
-
-      const result = await withUserTransaction(pool, user.id, async client => {
-        const res = await client.query<{
-          id: string;
-          account_holder_name: string;
-          ifsc_code: string;
-          account_number_hash: string;
-          verification_status: string;
-        }>(
-          `SELECT id, account_holder_name, ifsc_code, account_number_hash, verification_status
-             FROM user_bank_accounts
-            WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
-            FOR UPDATE`,
-          [request.params.id, user.id]
-        );
-        const bank = res.rows[0];
-        if (!bank) return { status: 404 as const, error: "Bank account not found." };
-
-        const conflicts = await client.query(
-          "SELECT 1 FROM public.detect_shared_financial_identity($1, NULL, $2, NULL) LIMIT 1",
-          [user.id, bank.account_number_hash]
-        );
-        if (conflicts.rowCount) {
-          await client.query(
-            "UPDATE user_bank_accounts SET verification_status = 'rejected', updated_at = now() WHERE id = $1",
-            [bank.id]
-          );
-          await recordFraudAlert(client, {
-            userId: user.id,
-            severity: "high",
-            alertType: "shared_payout_instrument",
-            referenceType: "user_bank_account",
-            referenceId: bank.id,
-            summary: "Rejected automatic bank verification because the account number matches another user."
-          });
-          return {
-            status: 409 as const,
-            error: "Bank account flagged for shared-instrument review and cannot be verified automatically."
-          };
-        }
-
-        const verificationRef = `SBXPD_${randomBytes(6).toString("hex").toUpperCase()}`;
-        const updated = await client.query(
-          `UPDATE user_bank_accounts
-              SET verification_status = 'verified',
-                  verification_mode = $2,
-                  verification_ref = $3,
-                  verified_holder_name = account_holder_name,
-                  penny_drop_amount_paise = 100,
-                  verified_at = now(),
-                  updated_at = now()
-            WHERE id = $1
-            RETURNING id, account_holder_name, ifsc_code, bank_name, branch_name, account_number_last4,
-                      verification_status, verification_mode, verification_ref, verified_holder_name, verified_at, is_primary, created_at`,
-          [bank.id, gateway.isBankVerificationConfigured() ? "live" : "sandbox", verificationRef]
-        );
-        await client.query(
-          `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome)
-           VALUES ($1, 'finance.bank_account.verified', 'user_bank_account', $2, 'success')`,
-          [user.id, bank.id]
-        );
-        const row = updated.rows[0];
-        return {
-          status: 200 as const,
-          bankAccount: {
-            ...row,
-            masked_account_number: maskBankAccountNumber(row.account_number_last4)
-          }
-        };
+      return reply.code(503).send({
+        error: "Bank ownership verification is unavailable until an approved live verification provider is configured. This account remains unverified and cannot receive withdrawals."
       });
-
-      if (result.status !== 200) {
-        return reply.code(result.status).send({ error: result.error });
-      }
-      return reply.send({ bankAccount: result.bankAccount });
     }
   );
 
@@ -1389,51 +1316,17 @@ export async function registerFinanceRoutes(
     }
   );
 
+  // UPI beneficiary ownership must be confirmed by a real provider response.
+  // Format validation and a synthetic reference are not proof of ownership.
   app.post<{ Params: { id: string } }>(
     "/finance/upi-accounts/:id/verify",
     { config: { rateLimit: { max: 15, timeWindow: "1 hour" } } },
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-
-      const result = await withUserTransaction(pool, user.id, async client => {
-        const res = await client.query<{ id: string; upi_hash: string }>(
-          "SELECT id, upi_hash FROM user_upi_accounts WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE",
-          [request.params.id, user.id]
-        );
-        const upi = res.rows[0];
-        if (!upi) return { status: 404 as const, error: "UPI account not found." };
-
-        const conflicts = await client.query(
-          "SELECT 1 FROM public.detect_shared_financial_identity($1, NULL, NULL, $2) LIMIT 1",
-          [user.id, upi.upi_hash]
-        );
-        if (conflicts.rowCount) {
-          await client.query(
-            "UPDATE user_upi_accounts SET verification_status = 'rejected', updated_at = now() WHERE id = $1",
-            [upi.id]
-          );
-          return {
-            status: 409 as const,
-            error: "UPI ID flagged for shared-instrument review and cannot be verified automatically."
-          };
-        }
-
-        const verificationRef = `SBXUPI_${randomBytes(6).toString("hex").toUpperCase()}`;
-        const updated = await client.query(
-          `UPDATE user_upi_accounts
-              SET verification_status = 'verified', verification_ref = $2, verified_at = now(), updated_at = now()
-            WHERE id = $1
-            RETURNING id, upi_id, account_holder_name, verification_status, verification_mode, verification_ref, verified_at, is_primary, created_at`,
-          [upi.id, verificationRef]
-        );
-        return { status: 200 as const, upiAccount: updated.rows[0] };
+      return reply.code(503).send({
+        error: "UPI ownership verification is unavailable until an approved live verification provider is configured. This UPI ID remains unverified and cannot receive withdrawals."
       });
-
-      if (result.status !== 200) {
-        return reply.code(result.status).send({ error: result.error });
-      }
-      return reply.send({ upiAccount: result.upiAccount });
     }
   );
 
