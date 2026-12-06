@@ -25,7 +25,7 @@ import {
 } from "./financial-crypto.js";
 import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
-import { createRazorpayXPayout, fetchRazorpayXPayout } from "./razorpayx-provider.js";
+import { createRazorpayXPayout, fetchRazorpayXPayout, type RazorpayXPayoutMode } from "./razorpayx-provider.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
   "razorpay_sandbox",
@@ -1772,7 +1772,7 @@ export async function registerFinanceRoutes(
             if (w.verification_status !== "verified" || !w.fund_account_id) {
               throw Object.assign(new Error("A provider-verified bank or UPI beneficiary is required before payout."), { statusCode: 409 });
             }
-            const mode = w.payout_channel === "upi" ? "UPI" : "IMPS";
+            const mode: RazorpayXPayoutMode = w.payout_channel === "upi" ? "UPI" : "IMPS";
             const payloadHash = createHash("sha256")
               .update(JSON.stringify({ withdrawalId: w.id, fundAccountId: w.fund_account_id, amountPaise: Number(w.amount_paise), mode }))
               .digest("hex");
