@@ -988,6 +988,44 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(storedBank.rows[0].account_number_encrypted.includes("123456789012"), false);
       assert.match(storedBank.rows[0].account_number_hash, /^[a-f0-9]{64}$/);
 
+      const bankId = (await adminPool.query<{ id: string }>(
+        "SELECT id FROM user_bank_accounts WHERE user_id = $1 LIMIT 1",
+        [finA.id]
+      )).rows[0].id;
+      const bankVerify = await app.inject({
+        method: "POST",
+        url: `/finance/bank-accounts/${bankId}/verify`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: {}
+      });
+      assert.equal(bankVerify.statusCode, 503);
+      const bankStillPending = await adminPool.query<{ verification_status: string }>(
+        "SELECT verification_status FROM user_bank_accounts WHERE id = $1",
+        [bankId]
+      );
+      assert.equal(bankStillPending.rows[0]?.verification_status, "pending");
+
+      const upiCreate = await app.inject({
+        method: "POST",
+        url: "/finance/upi-accounts",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: { upiId: "financeusera@okaxis", accountHolderName: "Finance User A", isPrimary: true }
+      });
+      assert.equal(upiCreate.statusCode, 201, upiCreate.body);
+      const upiId = upiCreate.json().upiAccount.id as string;
+      const upiVerify = await app.inject({
+        method: "POST",
+        url: `/finance/upi-accounts/${upiId}/verify`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: {}
+      });
+      assert.equal(upiVerify.statusCode, 503);
+      const upiStillPending = await adminPool.query<{ verification_status: string }>(
+        "SELECT verification_status FROM user_upi_accounts WHERE id = $1",
+        [upiId]
+      );
+      assert.equal(upiStillPending.rows[0]?.verification_status, "pending");
+
       const orderRes = await app.inject({
         method: "POST",
         url: "/finance/payments/orders",
