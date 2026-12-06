@@ -2316,8 +2316,8 @@ export async function registerFinanceRoutes(
       if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 || Array.from(suppliedEventId).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) {
         return reply.code(400).send({ error: "Invalid Razorpay event ID header." });
       }
-      // Razorpay's delivery ID is the primary idempotency key. The exact signed
-      // payload hash is a deterministic fallback for older webhook configurations.
+      // The delivery ID is useful for collision detection, but is not part of the
+      // body HMAC. The database also enforces uniqueness on the exact signed payload hash.
       const providerEventId = suppliedEventId || `sha256:${payloadSha256}`;
 
       const ownerLookup = await pool.query<{ owner_id: string | null }>(
