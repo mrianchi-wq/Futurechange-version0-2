@@ -1686,6 +1686,7 @@ export async function registerFinanceRoutes(
             pending_count: string;
             verified_subscription_count: string;
             pending_subscription_count: string;
+            active_paid_subscribers_count: string;
           }>(
             `SELECT
                coalesce(sum(CASE WHEN status IN ('verified','refunded','reversed') THEN amount_paise ELSE 0 END), 0)::text AS verified_paise,
