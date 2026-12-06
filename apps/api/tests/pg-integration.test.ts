@@ -117,7 +117,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
