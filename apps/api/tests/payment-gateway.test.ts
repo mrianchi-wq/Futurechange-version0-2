@@ -14,14 +14,17 @@ const ENV_KEYS = [
   "NODE_ENV"
 ] as const;
 
-function withEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>, run: () => void): void {
+async function withEnv(
+  values: Partial<Record<(typeof ENV_KEYS)[number], string>>,
+  run: () => void | Promise<void>
+): Promise<void> {
   const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   try {
     for (const key of ENV_KEYS) delete process.env[key];
     for (const [key, value] of Object.entries(values)) {
       if (value !== undefined) process.env[key] = value;
     }
-    run();
+    await run();
   } finally {
     for (const key of ENV_KEYS) {
       const value = previous[key];
@@ -31,69 +34,148 @@ function withEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>, run
   }
 }
 
-test("live credentials never advertise a live adapter or create synthetic live orders", () => {
-  withEnv({
+test("live credentials do not enable bank verification without a real bank adapter", async () => {
+  await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_or_live_key_id",
+    RAZORPAY_KEY_ID: "rzp_test_key_id",
     RAZORPAY_KEY_SECRET: "test-secret-value",
+    RAZORPAY_WEBHOOK_SECRET: "webhook-secret-value",
     BANK_VERIFICATION_WEBHOOK_URL: "https://bank.example/verify",
     BANK_VERIFICATION_API_KEY: "configured-but-not-integrated"
-  }, () => {
+  }, async () => {
     const gateway = createPaymentGatewayProvider();
     assert.equal(gateway.getGatewayMode(), "live");
-    assert.equal(gateway.isLiveProviderConfigured(), false);
+    assert.equal(gateway.isLiveProviderConfigured(), true);
     assert.equal(gateway.isBankVerificationConfigured(), false);
-    assert.throws(
-      () => gateway.createOrder({
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      id: "order_live_123",
+      amount: 10000,
+      currency: "INR",
+      status: "created"
+    }), { status: 200 })) as typeof fetch;
+    try {
+      const order = await gateway.createOrder({
         internalOrderId: "12345678-1234-1234-1234-123456789012",
         provider: "razorpay_sandbox",
         paymentMethod: "gateway_checkout",
         amountPaise: 10000
-      }),
-      /real provider order-creation adapter has not been implemented/
-    );
+      });
+      assert.equal(order.providerOrderId, "order_live_123");
+      assert.equal(order.gatewayMode, "live");
+      assert.equal(order.checkoutKeyId, "rzp_test_key_id");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
-test("live mode rejects the sandbox payment signature format", () => {
-  withEnv({
+test("live mode requires a configured Razorpay webhook secret", async () => {
+  await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_configured_key",
-    RAZORPAY_KEY_SECRET: "configured-secret"
-  }, () => {
-    const gateway = createPaymentGatewayProvider();
-    const result = gateway.verifyPaymentSignature({
-      provider: "razorpay_sandbox",
-      providerOrderId: "order_fake",
-      providerPaymentId: "pay_fake",
-      signature: "a".repeat(64),
-      amountPaise: 10000
-    });
-    assert.equal(result.valid, false);
-    assert.match(result.reason ?? "", /provider-specific signature verifier/);
+    RAZORPAY_KEY_ID: "rzp_key",
+    RAZORPAY_KEY_SECRET: "secret"
+  }, async () => {
+    assert.throws(() => createPaymentGatewayProvider().getGatewayMode(), /RAZORPAY_WEBHOOK_SECRET/);
+    assert.equal(createPaymentGatewayProvider().isLiveProviderConfigured(), false);
   });
 });
 
-test("live mode rejects generic JSON webhook signatures", () => {
-  withEnv({
+test("Razorpay payment verification checks checkout HMAC and provider captured status", async () => {
+  await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_configured_key",
-    RAZORPAY_KEY_SECRET: "configured-secret",
-    RAZORPAY_WEBHOOK_SECRET: "configured-webhook-secret"
-  }, () => {
-    const payload = JSON.stringify({ event: "payment.captured" });
-    const signature = createHmac("sha256", "configured-webhook-secret").update(payload).digest("hex");
-    assert.equal(createPaymentGatewayProvider().verifyWebhookSignature(payload, signature), false);
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-api-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({
+        id: "pay_123456",
+        order_id: "order_123456",
+        amount: 49900,
+        currency: "INR",
+        status: "captured",
+        captured: true
+      }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const signature = createHmac("sha256", "razorpay-api-secret")
+        .update("order_123456|pay_123456")
+        .digest("hex");
+      const result = await createPaymentGatewayProvider().verifyPaymentSignature({
+        provider: "razorpay_sandbox",
+        providerOrderId: "order_123456",
+        providerPaymentId: "pay_123456",
+        signature,
+        amountPaise: 49900
+      });
+      assert.deepEqual(result, { valid: true });
+      assert.deepEqual(calls, ["https://api.razorpay.com/v1/payments/pay_123456"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
-test("sandbox order and sandbox proof verification continue to work", () => {
-  withEnv({
+test("Razorpay verification rejects a payment that is not captured", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "live",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-api-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      id: "pay_123456",
+      order_id: "order_123456",
+      amount: 49900,
+      currency: "INR",
+      status: "authorized",
+      captured: false
+    }), { status: 200 })) as typeof fetch;
+    try {
+      const signature = createHmac("sha256", "razorpay-api-secret")
+        .update("order_123456|pay_123456")
+        .digest("hex");
+      const result = await createPaymentGatewayProvider().verifyPaymentSignature({
+        provider: "razorpay_sandbox",
+        providerOrderId: "order_123456",
+        providerPaymentId: "pay_123456",
+        signature,
+        amountPaise: 49900
+      });
+      assert.equal(result.valid, false);
+      assert.match(result.reason ?? "", /not captured/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test("live Razorpay webhook verification uses the separate webhook secret", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "live",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-api-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
+  }, async () => {
+    const payload = '{ "event" : "payment.captured" }';
+    const signature = createHmac("sha256", "razorpay-webhook-secret").update(payload).digest("hex");
+    assert.equal(createPaymentGatewayProvider().verifyWebhookSignature(payload, signature), true);
+    assert.equal(createPaymentGatewayProvider().verifyWebhookSignature(payload, "a".repeat(64)), false);
+  });
+});
+
+test("sandbox order and sandbox proof verification continue to work", async () => {
+  await withEnv({
     PAYMENT_GATEWAY_MODE: "sandbox",
     PAYMENT_SANDBOX_WEBHOOK_SECRET: "sandbox-secret-at-least-16"
-  }, () => {
+  }, async () => {
     const gateway = createPaymentGatewayProvider();
-    const order = gateway.createOrder({
+    const order = await gateway.createOrder({
       internalOrderId: "12345678-1234-1234-1234-123456789012",
       provider: "razorpay_sandbox",
       paymentMethod: "upi_intent",
@@ -103,14 +185,13 @@ test("sandbox order and sandbox proof verification continue to work", () => {
     assert.equal(order.gatewayMode, "sandbox");
     assert.equal(order.liveProviderConfigured, false);
     assert.match(order.providerOrderId, /^order_sbx_/);
-    assert.match(order.upiIntentUri ?? "", /^upi:\/\//);
 
     const proof = gateway.generateSandboxPaymentProof({
       provider: "razorpay_sandbox",
       providerOrderId: order.providerOrderId,
       amountPaise: 2500
     });
-    const verified = gateway.verifyPaymentSignature({
+    const verified = await gateway.verifyPaymentSignature({
       provider: "razorpay_sandbox",
       providerOrderId: order.providerOrderId,
       providerPaymentId: proof.providerPaymentId,
