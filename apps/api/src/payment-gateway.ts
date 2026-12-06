@@ -82,6 +82,9 @@ function resolveGatewaySigningSecret(): {
         "PAYMENT_GATEWAY_MODE=live requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET."
       );
     }
+    if (process.env.NODE_ENV === "production" && !razorpayKeyId.startsWith("rzp_live_")) {
+      throw new Error("Production live mode requires a Razorpay live key ID (rzp_live_...). Test keys cannot process production payments.");
+    }
     return { secret: razorpaySecret, mode: "live", liveConfigured: true };
   }
 
