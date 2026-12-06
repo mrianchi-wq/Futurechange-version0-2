@@ -2114,7 +2114,7 @@ export async function registerFinanceRoutes(
         return reply.send(res);
       } catch (err) {
         const statusCode = (err as { statusCode?: number }).statusCode;
-        if (statusCode === 404 || statusCode === 409) {
+        if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
           return reply.code(statusCode).send({ error: (err as Error).message });
         }
         throw err;
