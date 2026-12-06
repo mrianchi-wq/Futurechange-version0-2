@@ -1115,6 +1115,32 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         });
         assert.equal(webhookOrderState.status, "pending_verification");
         assert.equal(webhookOrderState.provider_payment_id, "pay_webhook_integration_123");
+
+        // A delayed captured delivery must never reopen an order that has already been refunded.
+        await adminPool.query(
+          "UPDATE payment_orders SET status = 'refunded', refunded_at = now() WHERE provider_order_id = $1",
+          [webhookOrder.providerOrderId]
+        );
+        const afterRefundBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_webhook_integration_123", order_id: webhookOrder.providerOrderId } } }
+        });
+        const afterRefund = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(afterRefundBody).digest("hex"),
+            "x-razorpay-event-id": "evt_capture_after_refund_0003"
+          },
+          payload: afterRefundBody
+        });
+        assert.equal(afterRefund.statusCode, 409, afterRefund.body);
+        const refundedStatus = await adminPool.query<{ status: string }>(
+          "SELECT status FROM payment_orders WHERE provider_order_id = $1",
+          [webhookOrder.providerOrderId]
+        );
+        assert.equal(refundedStatus.rows[0]?.status, "refunded");
       } finally {
         if (previousGatewayEnv.mode === undefined) delete process.env.PAYMENT_GATEWAY_MODE;
         else process.env.PAYMENT_GATEWAY_MODE = previousGatewayEnv.mode;
