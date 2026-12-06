@@ -301,7 +301,7 @@ export async function createRazorpayXPayout(input: {
     throw new Error("Payout amount must be at least ₹1 in integer paise.");
   }
   if (!/^[A-Za-z0-9 _-]{4,36}$/.test(input.idempotencyKey)) {
-    throw new Error("RazorpayX payout idempotency key must be 4-36 letters, numbers, underscores or hyphens.");
+    throw new Error("RazorpayX payout idempotency key must be 4-36 characters using letters, numbers, spaces, underscores or hyphens.");
   }
   const result = await request<{
     id?: string;
@@ -310,6 +310,7 @@ export async function createRazorpayXPayout(input: {
     currency?: string;
     utr?: string | null;
     failure_reason?: string | null;
+    status_details?: { description?: string | null } | null;
   }>("/payouts", {
     method: "POST",
     headers: { "X-Payout-Idempotency": input.idempotencyKey },
@@ -336,7 +337,7 @@ export async function createRazorpayXPayout(input: {
     amountPaise: result.amount,
     currency: "INR",
     utr: result.utr ?? null,
-    failureReason: result.failure_reason ?? null
+    failureReason: result.failure_reason ?? result.status_details?.description ?? null
   };
 }
 
@@ -348,6 +349,7 @@ export async function fetchRazorpayXPayout(payoutId: string): Promise<RazorpayXP
     currency?: string;
     utr?: string | null;
     failure_reason?: string | null;
+    status_details?: { description?: string | null } | null;
   }>(`/payouts/${encodeURIComponent(payoutId)}`, { method: "GET" });
   const statuses: RazorpayXPayoutStatus[] = ["queued", "pending", "rejected", "processing", "processed", "cancelled", "reversed", "failed"];
   if (!result.id || !statuses.includes(result.status as RazorpayXPayoutStatus) ||
@@ -360,7 +362,7 @@ export async function fetchRazorpayXPayout(payoutId: string): Promise<RazorpayXP
     amountPaise: result.amount as number,
     currency: "INR",
     utr: result.utr ?? null,
-    failureReason: result.failure_reason ?? null
+    failureReason: result.failure_reason ?? result.status_details?.description ?? null
   };
 }
 
