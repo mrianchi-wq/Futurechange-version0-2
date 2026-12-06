@@ -25,7 +25,7 @@ import {
 } from "./financial-crypto.js";
 import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
-import { createRazorpayXPayout, fetchRazorpayXPayout, verifyRazorpayXWebhookSignature, type RazorpayXPayoutMode } from "./razorpayx-provider.js";
+import { createRazorpayXPayout, fetchRazorpayXPayout, isRazorpayXConfigured, verifyRazorpayXWebhookSignature, type RazorpayXPayoutMode } from "./razorpayx-provider.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
   "razorpay_sandbox",
@@ -1673,7 +1673,7 @@ export async function registerFinanceRoutes(
           gateway_mode: gateway.getGatewayMode(),
           live_provider_configured: gateway.isLiveProviderConfigured(),
           bank_verification_configured: gateway.isBankVerificationConfigured(),
-          payout_provider_configured: false,
+          payout_provider_configured: isRazorpayXConfigured(),
           metrics: {
             total_verified_payments_paise: Number(paymentStats.rows[0]?.verified_paise ?? 0),
             total_verified_payments_count: Number(paymentStats.rows[0]?.verified_count ?? 0),
