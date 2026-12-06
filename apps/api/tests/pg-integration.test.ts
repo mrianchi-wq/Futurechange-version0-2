@@ -45,7 +45,8 @@ const MIGRATIONS = [
   "013_financial_system.sql",
   "014_ai_chatbot.sql",
   "015_payment_webhook_idempotency.sql",
-  "016_financial_provider_refunds.sql",\n  "017_razorpayx_payout_reconciliation.sql"
+  "016_financial_provider_refunds.sql",
+  "017_razorpayx_payout_reconciliation.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
