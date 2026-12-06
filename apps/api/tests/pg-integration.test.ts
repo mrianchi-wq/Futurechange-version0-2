@@ -806,7 +806,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       );
       assert.equal(Number(sysAccs.rows[0]?.count ?? 0), 8);
 
-      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 11 financial user/admin tables
+      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 12 financial user/admin tables
       const missingRls = await adminPool.query<{ relname: string }>(
         `SELECT c.relname
            FROM pg_class c
@@ -816,7 +816,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
               'financial_accounts', 'financial_ledger_transactions', 'financial_ledger_entries',
               'user_bank_accounts', 'user_upi_accounts', 'payment_orders',
               'user_subscriptions', 'referral_codes', 'referral_attributions',
-              'withdrawal_requests', 'financial_fraud_alerts'
+              'withdrawal_requests', 'financial_fraud_alerts', 'payment_webhook_events'
             )
             AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)`
       );
