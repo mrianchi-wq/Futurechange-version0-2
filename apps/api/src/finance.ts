@@ -1855,6 +1855,32 @@ export async function registerFinanceRoutes(
                   WHERE id = $1`,
                 [reserved.id, settlementTxId]
               );
+            } else if (["failed", "rejected", "cancelled", "reversed"].includes(providerResult.status) &&
+                       current.rows[0].status !== "failed") {
+              const sysAccounts = await getSystemAccounts(client);
+              const walletIds = await ensureUserWalletIds(client, current.rows[0].user_id);
+              const amountPaise = Number(current.rows[0].amount_paise);
+              const wasSettled = current.rows[0].status === "succeeded" || Boolean(current.rows[0].settlement_ledger_tx_id);
+              const reversalTxId = await postDoubleEntryTransaction(client, {
+                txType: wasSettled ? "withdrawal_provider_reversal" : "withdrawal_failed_reversal",
+                referenceType: "withdrawal_request",
+                referenceId: reserved.id,
+                idempotencyKey: `withdrawal_provider_reversal:${reserved.id}`,
+                description: `Provider-confirmed payout reversal for ${current.rows[0].payout_reference}`,
+                createdByUserId: owner.id,
+                metadata: { provider: "razorpayx", providerPayoutId: providerResult.id, providerStatus: providerResult.status, failureReason: providerResult.failureReason },
+                legs: [
+                  { accountId: wasSettled ? sysAccounts.SYS_GATEWAY_CLEARING : sysAccounts.SYS_WITHDRAWAL_CLEARING, userId: null, entrySide: "debit", amountPaise },
+                  { accountId: walletIds.availableId, userId: current.rows[0].user_id, entrySide: "credit", amountPaise }
+                ]
+              });
+              await client.query(
+                `UPDATE withdrawal_requests
+                    SET status = 'failed', failure_reason = $2, settlement_ledger_tx_id = $3,
+                        failed_at = now(), provider_payout_updated_at = now()
+                  WHERE id = $1`,
+                [reserved.id, providerResult.failureReason || `RazorpayX payout ${providerResult.status}`, reversalTxId]
+              );
             }
             await client.query(
               `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
