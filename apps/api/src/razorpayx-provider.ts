@@ -12,6 +12,8 @@ export interface RazorpayXConfig {
   keySecret: string;
   sourceAccountNumber: string;
   webhookSecret: string;
+  payoutsEnabled: boolean;
+  validationEnabled: boolean;
 }
 
 export interface RazorpayXContactInput {
@@ -56,7 +58,11 @@ function readConfig(): RazorpayXConfig | null {
   const sourceAccountNumber = process.env.RAZORPAYX_SOURCE_ACCOUNT_NUMBER?.trim();
   const webhookSecret = process.env.RAZORPAYX_WEBHOOK_SECRET?.trim();
   if (!keyId || !keySecret || !sourceAccountNumber || !webhookSecret) return null;
-  return { keyId, keySecret, sourceAccountNumber, webhookSecret };
+  return {
+    keyId, keySecret, sourceAccountNumber, webhookSecret,
+    payoutsEnabled: process.env.RAZORPAYX_LIVE_PAYOUTS_ENABLED?.trim() === "true",
+    validationEnabled: process.env.RAZORPAYX_LIVE_VALIDATION_ENABLED?.trim() === "true"
+  };
 }
 
 function authorization(config: RazorpayXConfig): string {
@@ -112,6 +118,8 @@ export async function createRazorpayXContact(input: RazorpayXContactInput): Prom
 }
 
 export async function createRazorpayXFundAccount(input: RazorpayXFundAccountInput): Promise<string> {
+  if (input.type === "bank_account" && (!input.name?.trim() || !input.ifsc?.trim() || !input.accountNumber)) throw new Error("Bank fund account requires holder name, IFSC and account number.");
+  if (input.type === "vpa" && !input.vpa?.trim()) throw new Error("UPI fund account requires a VPA.");
   const body = input.type === "bank_account"
     ? {
         contact_id: input.contactId,
