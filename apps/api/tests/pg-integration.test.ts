@@ -44,7 +44,8 @@ const MIGRATIONS = [
   "012_rls_policy_fixes.sql",
   "013_financial_system.sql",
   "014_ai_chatbot.sql",
-  "015_payment_webhook_idempotency.sql"
+  "015_payment_webhook_idempotency.sql",
+  "016_financial_provider_refunds.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -1281,6 +1282,21 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             AND indexdef ILIKE '%UNIQUE%provider%payload_sha256%'`
       );
       assert.equal(Number(webhookPayloadUnique.rows[0]?.count ?? 0) >= 1, true);
+      const refundMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
+      );
+      assert.equal(refundMigration.rowCount, 1);
+      const refundColumns = await adminPool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'payment_orders'
+            AND column_name IN ('provider_refund_id', 'provider_refund_status', 'provider_refund_requested_at', 'provider_refund_updated_at')`
+      );
+      assert.deepEqual(refundColumns.rows.map(row => row.column_name).sort(), [
+        "provider_refund_id",
+        "provider_refund_requested_at",
+        "provider_refund_status",
+        "provider_refund_updated_at"
+      ]);
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
