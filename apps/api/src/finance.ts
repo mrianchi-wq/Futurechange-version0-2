@@ -1883,7 +1883,8 @@ export async function registerFinanceRoutes(
           }
 
           if (request.body.action === "settle") {
-            const utr = request.body.utrNumber?.trim() || `UTR${Date.now()}${randomBytes(2).toString("hex").toUpperCase()}`;
+            const utr = request.body.utrNumber?.trim();
+            if (!utr) throw Object.assign(new Error("A provider-confirmed UTR is required; placeholder settlement references are not permitted."), { statusCode: 400 });
             const txId = await postDoubleEntryTransaction(client, {
               txType: "withdrawal_settled",
               referenceType: "withdrawal_request",
