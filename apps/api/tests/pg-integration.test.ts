@@ -1339,6 +1339,35 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         "provider_refund_updated_at"
       ]);
 
+      const razorpayXMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '017_razorpayx_payout_reconciliation' LIMIT 1"
+      );
+      assert.equal(razorpayXMigration.rowCount, 1);
+      const providerTablesRls = await adminPool.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `SELECT relname, relrowsecurity, relforcerowsecurity
+           FROM pg_class
+          WHERE oid IN (
+            'public.financial_provider_webhook_events'::regclass,
+            'public.financial_reconciliation_runs'::regclass,
+            'public.financial_reconciliation_items'::regclass
+          )`
+      );
+      assert.equal(providerTablesRls.rowCount, 3);
+      assert.equal(providerTablesRls.rows.every(row => row.relrowsecurity && row.relforcerowsecurity), true);
+      const payoutColumns = await adminPool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'withdrawal_requests'
+            AND column_name IN ('provider_payout_id','provider_payout_status','provider_payout_idempotency_key','provider_payout_attempt','provider_payout_updated_at','provider_payout_payload_hash')`
+      );
+      assert.deepEqual(payoutColumns.rows.map(row => row.column_name).sort(), [
+        "provider_payout_attempt",
+        "provider_payout_id",
+        "provider_payout_idempotency_key",
+        "provider_payout_payload_hash",
+        "provider_payout_status",
+        "provider_payout_updated_at"
+      ]);
+
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
         `INSERT INTO app_users (email, display_name)
