@@ -98,6 +98,28 @@ function requireId(value: unknown, label: string): string {
   return value;
 }
 
+export function getRazorpayXReadiness(): {
+  credentialsConfigured: boolean;
+  sourceAccountConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  payoutActivationEnabled: boolean;
+  validationActivationEnabled: boolean;
+} {
+  const keyId = Boolean(process.env.RAZORPAYX_KEY_ID?.trim());
+  const keySecret = Boolean(process.env.RAZORPAYX_KEY_SECRET?.trim());
+  const sourceAccountConfigured = Boolean(process.env.RAZORPAYX_SOURCE_ACCOUNT_NUMBER?.trim());
+  const webhookSecretConfigured = Boolean(process.env.RAZORPAYX_WEBHOOK_SECRET?.trim());
+  return {
+    credentialsConfigured: keyId && keySecret,
+    sourceAccountConfigured,
+    webhookSecretConfigured,
+    payoutActivationEnabled: process.env.RAZORPAYX_LIVE_PAYOUTS_ENABLED?.trim() === "true",
+    validationActivationEnabled:
+      process.env.RAZORPAYX_LIVE_VALIDATION_ENABLED?.trim() === "true" &&
+      process.env.RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT?.trim() === "razorpayx_lite"
+  };
+}
+
 export function isRazorpayXConfigured(): boolean {
   return readConfig() !== null;
 }
