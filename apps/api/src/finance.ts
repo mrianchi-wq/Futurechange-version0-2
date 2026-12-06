@@ -2412,7 +2412,7 @@ export async function registerFinanceRoutes(
               severity: current.status === "verified" ? "critical" : "high",
               alertType: "payment_webhook_payment_id_mismatch",
               referenceType: "payment_order",
-              referenceId: providerOrderId,
+              referenceId: current.id,
               summary: "A captured webhook referenced a different payment ID than the one already associated with this order.",
               details: { providerOrderId, existingPaymentId: current.provider_payment_id, incomingPaymentId: providerPaymentId }
             });
