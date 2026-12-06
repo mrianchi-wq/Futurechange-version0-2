@@ -2332,7 +2332,7 @@ export async function registerFinanceRoutes(
           `INSERT INTO payment_webhook_events
              (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
            VALUES ($1, 'razorpay', $2, $3, $4, $5)
-           ON CONFLICT (provider, provider_event_id) DO NOTHING
+           ON CONFLICT DO NOTHING
            RETURNING id, payload_sha256`,
           [orderOwnerId, providerEventId, payloadSha256, providerOrderId, event]
         );
@@ -2341,13 +2341,14 @@ export async function registerFinanceRoutes(
           const prior = await client.query<{ id: string; payload_sha256: string; user_id: string; provider_order_id: string; event_type: string }>(
             `SELECT id, payload_sha256, user_id, provider_order_id, event_type
                FROM payment_webhook_events
-              WHERE provider = 'razorpay' AND provider_event_id = $1
-              LIMIT 1`,
-            [providerEventId]
+              WHERE provider = 'razorpay'
+                AND (provider_event_id = $1 OR payload_sha256 = $2)`,
+            [providerEventId, payloadSha256]
           );
           const existing = prior.rows[0];
-          if (!existing || existing.user_id !== orderOwnerId || existing.provider_order_id !== providerOrderId ||
-              existing.event_type !== event || existing.payload_sha256 !== payloadSha256) {
+          if (prior.rows.length !== 1 || !existing || existing.user_id !== orderOwnerId ||
+              existing.provider_order_id !== providerOrderId || existing.event_type !== event ||
+              existing.payload_sha256 !== payloadSha256) {
             await recordFraudAlert(client, {
               userId: orderOwnerId,
               severity: "high",
