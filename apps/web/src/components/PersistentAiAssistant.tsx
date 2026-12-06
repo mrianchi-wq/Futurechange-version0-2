@@ -120,6 +120,12 @@ export default function PersistentAiAssistant({
                     <p className="assistant-tray-body">{message.text}</p>
                   </div>
                 ))}
+                {!latestEntry.response.connected && (
+                  <>
+                    <p className="assistant-tray-prompt"><span>You asked:</span> {latestEntry.prompt}</p>
+                    <p className="assistant-tray-body">{latestEntry.response.message}</p>
+                  </>
+                )}
               </div>
             ) : (
               <>
