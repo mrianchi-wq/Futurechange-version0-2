@@ -232,6 +232,13 @@ export interface OwnerFinanceOverview {
   live_provider_configured: boolean;
   bank_verification_configured: boolean;
   payout_provider_configured: boolean;
+  provider_readiness: {
+    credentialsConfigured: boolean;
+    sourceAccountConfigured: boolean;
+    webhookSecretConfigured: boolean;
+    payoutActivationEnabled: boolean;
+    validationActivationEnabled: boolean;
+  };
   metrics: {
     total_verified_payments_paise: number;
     total_verified_payments_count: number;
