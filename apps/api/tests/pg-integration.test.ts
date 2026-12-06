@@ -1251,6 +1251,12 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             AND indexdef ILIKE '%UNIQUE%provider%provider_event_id%'`
       );
       assert.equal(Number(webhookUnique.rows[0]?.count ?? 0) >= 1, true);
+      const webhookPayloadUnique = await adminPool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM pg_indexes
+          WHERE schemaname = 'public' AND tablename = 'payment_webhook_events'
+            AND indexdef ILIKE '%UNIQUE%provider%payload_sha256%'`
+      );
+      assert.equal(Number(webhookPayloadUnique.rows[0]?.count ?? 0) >= 1, true);
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
