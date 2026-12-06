@@ -42,6 +42,13 @@ type OwnerFinanceOverview = {
   live_provider_configured: boolean;
   bank_verification_configured: boolean;
   payout_provider_configured: boolean;
+  provider_readiness: {
+    credentialsConfigured: boolean;
+    sourceAccountConfigured: boolean;
+    webhookSecretConfigured: boolean;
+    payoutActivationEnabled: boolean;
+    validationActivationEnabled: boolean;
+  };
   metrics: {
     total_verified_payments_paise: number;
     total_verified_payments_count: number;
@@ -1979,6 +1986,25 @@ export default function MasterOwnerAdminView({
           </div>
           <div className="alert-info top-gap">
             <strong>Connection status matters:</strong> Saving bank/UPI details does not itself connect your bank to a payout API. Automatic transfers require an approved bank/provider API, verified business ownership, server credentials and provider activation. No live transfers are enabled by this form.
+          </div>
+          <div className="top-gap">
+            <div className="section-title-row">
+              <h3>Automatic payout API readiness</h3>
+              <button type="button" className="btn-secondary-sm" onClick={handleLoadFinanceOverview} disabled={financeLoading}>
+                {financeLoading ? "Checking…" : "Check Provider Status"}
+              </button>
+            </div>
+            {financeOverview ? (
+              <div className="meta-inline">
+                <span className={financeOverview.provider_readiness.credentialsConfigured ? "status-label status-active" : "status-label status-paused"}>{financeOverview.provider_readiness.credentialsConfigured ? "API credentials configured" : "API credentials missing"}</span>
+                <span className={financeOverview.provider_readiness.sourceAccountConfigured ? "status-label status-active" : "status-label status-paused"}>{financeOverview.provider_readiness.sourceAccountConfigured ? "Source account number configured" : "Source account not configured"}</span>
+                <span className={financeOverview.provider_readiness.webhookSecretConfigured ? "status-label status-active" : "status-label status-paused"}>{financeOverview.provider_readiness.webhookSecretConfigured ? "Webhook secret configured" : "Webhook secret missing"}</span>
+                <span className={financeOverview.provider_readiness.payoutActivationEnabled ? "status-label status-active" : "status-label status-paused"}>{financeOverview.provider_readiness.payoutActivationEnabled ? "Live payout gate enabled" : "Live payout gate disabled"}</span>
+                <span className={financeOverview.provider_readiness.validationActivationEnabled ? "status-label status-active" : "status-label status-paused"}>{financeOverview.provider_readiness.validationActivationEnabled ? "Legacy validation gate enabled" : "Live beneficiary validation unavailable"}</span>
+              </div>
+            ) : (
+              <p className="muted-text">Check provider status to see which server-side connection requirements are configured. Secret values are never returned to the browser.</p>
+            )}
           </div>
           <form className="form-stack top-gap" onSubmit={handleSaveBusinessAccount}>
             <div className="field-group">
