@@ -190,6 +190,69 @@ export async function createRazorpayXValidation(fundAccountId: string, reference
   };
 }
 
+export async function createRazorpayXUpiValidation(input: {
+  vpa: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  referenceId: string;
+}): Promise<RazorpayXValidationResult> {
+  const config = readConfig();
+  if (!config) throw new Error("RazorpayX API is not configured.");
+  if (!config.validationEnabled) throw new Error("RazorpayX live account validation has not been explicitly enabled.");
+  if (!/^[a-z0-9._-]{2,64}@[a-z0-9.-]{2,64}$/i.test(input.vpa.trim())) {
+    throw new Error("A valid UPI VPA is required for provider validation.");
+  }
+  const result = await request<{
+    id?: string;
+    status?: string;
+    fund_account?: { id?: string };
+    validation_results?: {
+      account_status?: string | null;
+      registered_name?: string | null;
+      name_match_score?: number | string | null;
+      details?: string | null;
+    };
+    utr?: string | null;
+  }>("/fund_accounts/validations", {
+    method: "POST",
+    body: JSON.stringify({
+      source_account_number: config.sourceAccountNumber,
+      validation_type: "pennydrop",
+      reference_id: input.referenceId.slice(0, 40),
+      fund_account: {
+        account_type: "vpa",
+        vpa: { address: input.vpa.trim().toLowerCase() },
+        contact: {
+          name: input.name.trim(),
+          ...(input.email ? { email: input.email } : {}),
+          ...(input.phone ? { contact: input.phone } : {}),
+          type: "customer",
+          reference_id: input.referenceId.slice(0, 40)
+        }
+      }
+    })
+  });
+  const status = result.status;
+  if (status !== "created" && status !== "completed" && status !== "failed") {
+    throw new Error("RazorpayX returned an unknown UPI validation state.");
+  }
+  const score = result.validation_results?.name_match_score;
+  const parsedScore = score === null || score === undefined ? null : Number(score);
+  return {
+    id: requireId(result.id, "validation ID"),
+    status,
+    fundAccountId: result.fund_account?.id,
+    accountStatus: result.validation_results?.account_status === "active"
+      ? "active"
+      : result.validation_results?.account_status === "invalid" ? "invalid" : null,
+    registeredName: result.validation_results?.registered_name ?? null,
+    nameMatchScore: parsedScore !== null && Number.isFinite(parsedScore) ? parsedScore : null,
+    details: result.validation_results?.details ?? null,
+    utr: result.utr ?? null
+  };
+}
+
 export async function fetchRazorpayXValidation(validationId: string): Promise<RazorpayXValidationResult> {
   const result = await request<{
     id?: string;
