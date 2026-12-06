@@ -83,14 +83,22 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
     getGatewayMode() {
       return resolveGatewaySigningSecret().mode;
     },
+    // Credentials alone do not constitute a working provider adapter.
     isLiveProviderConfigured() {
-      return resolveGatewaySigningSecret().liveConfigured;
+      return false;
     },
+    // URL/key presence is not proof of a working bank-verification adapter.
     isBankVerificationConfigured() {
-      return Boolean(process.env.BANK_VERIFICATION_WEBHOOK_URL?.trim() && process.env.BANK_VERIFICATION_API_KEY?.trim());
+      return false;
     },
     createOrder({ internalOrderId, provider, paymentMethod, amountPaise, payerUpiId }) {
-      const { mode, liveConfigured } = resolveGatewaySigningSecret();
+      const { mode } = resolveGatewaySigningSecret();
+      if (mode === "live") {
+        throw new Error(
+          "Live payment processing is unavailable: a real provider order-creation adapter has not been implemented."
+        );
+      }
+
       const suffix = randomBytes(6).toString("hex");
       const prefix =
         provider === "indian_bank_neft_imps"
@@ -109,32 +117,36 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
 
       return {
         providerOrderId,
-        gatewayMode: mode,
-        liveProviderConfigured: liveConfigured,
+        gatewayMode: "sandbox",
+        liveProviderConfigured: false,
         upiIntentUri,
         checkoutInstructions:
-          mode === "sandbox"
-            ? `Sandbox checkout order ${providerOrderId} for INR ${amountInr}. Complete sandbox authorization and cryptographic verification; no real money is debited.`
-            : `Checkout order ${providerOrderId} initialized for INR ${amountInr}.`
+          `Sandbox checkout order ${providerOrderId} for INR ${amountInr}. Complete sandbox authorization and cryptographic verification; no real money is debited.`
       };
     },
     verifyPaymentSignature({ providerOrderId, providerPaymentId, signature, amountPaise }) {
       if (!providerOrderId || !providerPaymentId || !signature) {
         return { valid: false, reason: "Missing gateway order ID, payment ID, or cryptographic signature." };
       }
-      const { secret } = resolveGatewaySigningSecret();
+      const { secret, mode } = resolveGatewaySigningSecret();
+      if (mode === "live") {
+        return {
+          valid: false,
+          reason: "Live payment verification is unavailable until a provider-specific signature verifier is implemented."
+        };
+      }
       const expected = createHmac("sha256", secret)
         .update(`${providerOrderId}|${providerPaymentId}|${amountPaise}`, "utf8")
         .digest("hex");
       if (!safeHexHmacEquals(expected, signature)) {
-        return { valid: false, reason: "Gateway HMAC signature verification failed." };
+        return { valid: false, reason: "Sandbox HMAC signature verification failed." };
       }
       return { valid: true };
     },
     verifyWebhookSignature(rawPayload, providedSignature) {
-      const webhookSecret =
-        process.env.RAZORPAY_WEBHOOK_SECRET?.trim() ||
-        resolveGatewaySigningSecret().secret;
+      const { secret, mode } = resolveGatewaySigningSecret();
+      if (mode === "live") return false;
+      const webhookSecret = process.env.PAYMENT_SANDBOX_WEBHOOK_SECRET?.trim() || secret;
       const expected = createHmac("sha256", webhookSecret).update(rawPayload, "utf8").digest("hex");
       return safeHexHmacEquals(expected, providedSignature);
     },
