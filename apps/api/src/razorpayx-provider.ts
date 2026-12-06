@@ -296,10 +296,11 @@ export async function createRazorpayXPayout(input: {
 }): Promise<RazorpayXPayoutResult> {
   const config = readConfig();
   if (!config) throw new Error("RazorpayX API is not configured.");
+  if (!config.payoutsEnabled) throw new Error("RazorpayX live payouts have not been explicitly enabled.");
   if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise < 100) {
     throw new Error("Payout amount must be at least ₹1 in integer paise.");
   }
-  if (!/^[A-Za-z0-9_-]{4,36}$/.test(input.idempotencyKey)) {
+  if (!/^[A-Za-z0-9 _-]{4,36}$/.test(input.idempotencyKey)) {
     throw new Error("RazorpayX payout idempotency key must be 4-36 letters, numbers, underscores or hyphens.");
   }
   const result = await request<{
