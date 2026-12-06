@@ -45,10 +45,19 @@ The Master Owner financial report is served by `GET /owner/finance/overview` and
 
 Pending payments are not included in verified subscription totals. The dashboard is a deterministic report of backend records; AI must summarize these records without overriding their verification status.
 
+
+## Customer checkout flow
+
+Authenticated users can open **Plans & Billing**, select an active subscription plan, optionally enter a referral code, and create an idempotent payment order. With Razorpay credentials configured, the web client opens the hosted Razorpay Checkout script using the public key ID and provider order ID; the checkout callback is submitted to `POST /finance/payments/verify`. The server independently retrieves the payment from Razorpay and only then activates the subscription and credits eligible referral rewards.
+
+When the API reports `sandbox_simulation_enabled: true`, the page offers only the local sandbox simulation path. This is a development-only test path, not a customer payment method. The API disables it when Razorpay test credentials are configured and in production. A closed checkout or delayed provider confirmation is shown as pending; the browser must never infer successful payment from a redirect or client-side callback alone.
+
 ## Still blocked / release gates
 
 - Bank-account ownership verification is a separate integration. `bank_verification_configured` remains false; no bank account is marked live-verified by this adapter.
-- The browser checkout UI and end-to-end customer flow still require integration and test coverage.
+- A customer-facing Plans & Billing screen is now wired to create subscription orders, launch Razorpay Checkout when provider keys are configured, submit the provider callback to backend verification, and display pending versus verified outcomes.
+- The local sandbox simulator is exposed to the UI only when the API explicitly reports `sandbox_simulation_enabled`; it is visibly labelled as synthetic and never represents a real charge.
+- The browser checkout flow still requires automated browser coverage and a genuine Razorpay test-account run.
 - Webhook delivery, retries, duplicate event handling, refunds, and scheduled reconciliation need provider-account integration tests.
 - A genuine Razorpay test account must be configured and exercised before considering the provider test stage complete.
 - Live payments require independent security review, production secret configuration, reconciliation tests, and explicit Master Owner release approval.
