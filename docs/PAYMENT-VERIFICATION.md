@@ -76,7 +76,7 @@ Do not enable live payments or deploy this branch as production billing until ev
 
 ## RazorpayX payouts and beneficiary verification
 
-The server-side RazorpayX adapter is implemented in `apps/api/src/razorpayx-provider.ts`. It uses the documented RazorpayX API endpoints for Contacts, Fund Accounts, Account Validations, and Payouts. It validates provider response IDs, amounts, INR currency, payout states and UTR values. Payout creation uses the documented `X-Payout-Idempotency` header; retries must reuse the same key and identical request body.
+The server-side RazorpayX adapter is implemented in `apps/api/src/razorpayx-provider.ts`. It uses RazorpayX Contacts, Fund Accounts, Account Validations and Payout APIs. The Master Owner withdrawal-processing endpoint now has a `submit_payout` action: it requires an already verified beneficiary with a stored provider fund-account ID, reserves a stable idempotency key and payload hash before calling the provider, submits or fetches the same payout on retry, and settles the double-entry ledger only when the provider returns `processed` with a UTR. Provider-confirmed failed/rejected/cancelled/reversed states trigger a compensating wallet-credit entry. Payout creation uses the documented `X-Payout-Idempotency` header; retries reuse the same key and exact amount/beneficiary/mode payload.
 
 Required server-only secrets/configuration:
 - `RAZORPAYX_KEY_ID`
@@ -84,7 +84,7 @@ Required server-only secrets/configuration:
 - `RAZORPAYX_SOURCE_ACCOUNT_NUMBER` (RazorpayX Customer Identifier or supported current-account source number, as specified for the merchant's activated product)
 - `RAZORPAYX_WEBHOOK_SECRET`
 - `RAZORPAYX_LIVE_PAYOUTS_ENABLED=true` (explicit owner-controlled activation gate)
-- `RAZORPAYX_LIVE_VALIDATION_ENABLED=true` (explicit owner-controlled activation gate)\n- `RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT=razorpayx_lite` (required for the legacy Lite validation endpoint only; this is not an eligible assumption for a new merchant)
+- `RAZORPAYX_LIVE_VALIDATION_ENABLED=true` (explicit owner-controlled activation gate)\n- `RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT=razorpayx_lite` (required only for the legacy Lite validation endpoint; do not set for a new merchant unless Razorpay explicitly activates that product)
 
 These values must be stored only in the production secret manager. Never put them in browser/Vite variables, commit them, or send them in chat. The adapter remains unavailable when any required credential is missing, and outbound live payouts/validations remain disabled unless their separate activation flag is explicitly enabled.
 
@@ -94,7 +94,7 @@ Important provider eligibility constraints:
 - The documented penny-drop flow can move a real small amount from the business funding source. The user must be told about any real verification transfer and the applicable fee before initiating it.
 - A provider validation transaction with status `completed` is not by itself proof that an account is valid. FutureChange must inspect `validation_results.account_status`, the registered name and the name-match result before marking a beneficiary verified.
 
-The schema migration `017_razorpayx_payout_reconciliation.sql` adds provider reference fields, payout idempotency tracking, provider webhook event storage and reconciliation run/discrepancy tables. It does not itself enable transfers or mark any beneficiary verified.
+The schema migration `017_razorpayx_payout_reconciliation.sql` adds provider reference fields, payout idempotency tracking, provider webhook event storage and reconciliation run/discrepancy tables. It does not itself enable transfers or mark any beneficiary verified. The `submit_payout` action still cannot run until a beneficiary has a provider fund-account ID and verified status, the server secrets are provisioned, the source IP is allowlisted and the explicit live payout gate is enabled.
 
 ## Reconciliation and payout state rules
 
