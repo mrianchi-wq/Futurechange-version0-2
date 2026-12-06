@@ -245,6 +245,7 @@ export interface OwnerFinanceOverview {
     total_refunds_paise: number;
     failed_transactions_count: number;
     pending_transactions_count: number;
+    active_paid_subscribers_count: number;
     verified_subscription_payments_count: number;
     pending_subscription_payments_count: number;
     open_fraud_alerts_count: number;
