@@ -987,20 +987,47 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       });
       assert.equal(orderRes.statusCode, 201);
 
-      // Finance User B cannot view User A's financial ledger, bank accounts, or payment orders under RLS
+      // Provider webhook inbox is unique per provider delivery ID and remains tenant-isolated.
+      const webhookOrder = await withUserTransaction(appPool, finA.id, async client => {
+        const order = await client.query<{ provider_order_id: string }>(
+          "SELECT provider_order_id FROM payment_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+          [finA.id]
+        );
+        assert.ok(order.rows[0]?.provider_order_id);
+        const values = [finA.id, "evt_test_finance_0001", "a".repeat(64), order.rows[0].provider_order_id];
+        const first = await client.query(
+          `INSERT INTO payment_webhook_events (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, 'payment.captured')
+           ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`,
+          values
+        );
+        const duplicate = await client.query(
+          `INSERT INTO payment_webhook_events (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, 'payment.captured')
+           ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`,
+          values
+        );
+        return { providerOrderId: order.rows[0].provider_order_id, first: first.rowCount, duplicate: duplicate.rowCount };
+      });
+      assert.equal(webhookOrder.first, 1);
+      assert.equal(webhookOrder.duplicate, 0);
+
+      // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
-        const [banks, orders, entries] = await Promise.all([
+        const [banks, orders, entries, webhookEvents] = await Promise.all([
           client.query("SELECT id FROM user_bank_accounts"),
           client.query("SELECT id FROM payment_orders"),
-          client.query("SELECT id FROM financial_ledger_entries")
+          client.query("SELECT id FROM financial_ledger_entries"),
+          client.query("SELECT id FROM payment_webhook_events")
         ]);
         return {
           banks: banks.rowCount ?? 0,
           orders: orders.rowCount ?? 0,
-          entries: entries.rowCount ?? 0
+          entries: entries.rowCount ?? 0,
+          webhookEvents: webhookEvents.rowCount ?? 0
         };
       });
-      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0 });
+      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0 });
 
       // Ordinary user denied /owner/finance/overview; Master Owner granted billing operator oversight
       const userOwnerDenied = await app.inject({
