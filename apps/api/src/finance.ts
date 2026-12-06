@@ -1873,6 +1873,93 @@ export async function registerFinanceRoutes(
       const owner = await loadSession(pool, request);
       if (!owner) return reply.code(401).send({ error: "Authentication required." });
 
+      // Ask the payment provider to execute or reconcile the refund before touching
+      // the internal ledger. Reuse the same idempotency key for safe retries.
+      const initialOrder = await withUserTransaction(pool, owner.id, async client => {
+        const result = await client.query<{
+          id: string;
+          user_id: string;
+          order_kind: PaymentOrderKind;
+          amount_paise: string;
+          status: string;
+          provider: PaymentProvider;
+          provider_payment_id: string | null;
+          provider_refund_id: string | null;
+        }>(
+          `SELECT id, user_id, order_kind, amount_paise::text, status, provider,
+                  provider_payment_id, provider_refund_id
+             FROM payment_orders WHERE id = $1`,
+          [request.params.id]
+        );
+        return result.rows[0] ?? null;
+      });
+      if (!initialOrder) return reply.code(404).send({ error: "Payment order not found." });
+      if (initialOrder.status !== "verified" && initialOrder.status !== "refund_pending") {
+        return reply.code(409).send({ error: `Only verified or pending-refund payments can be refunded (current status: ${initialOrder.status}).` });
+      }
+      if (initialOrder.provider !== "razorpay_sandbox" || !initialOrder.provider_payment_id) {
+        return reply.code(503).send({ error: "A real Razorpay payment ID is required. Synthetic sandbox and unsupported-provider refunds are disabled." });
+      }
+
+      let providerRefund;
+      try {
+        providerRefund = initialOrder.provider_refund_id
+          ? await gateway.fetchRefund(initialOrder.provider_refund_id)
+          : await gateway.refundPayment({
+              provider: initialOrder.provider,
+              providerPaymentId: initialOrder.provider_payment_id,
+              amountPaise: Number(initialOrder.amount_paise),
+              idempotencyKey: `fc_refund_${initialOrder.id.replace(/-/g, "")}`
+            });
+      } catch (error) {
+        request.log.error({ err: error, paymentOrderId: initialOrder.id }, "Razorpay refund request or lookup failed");
+        return reply.code(502).send({ error: "Razorpay has not confirmed the refund request. No ledger reversal or subscription cancellation was recorded; retry safely." });
+      }
+
+      if (providerRefund.paymentId !== initialOrder.provider_payment_id ||
+          providerRefund.amountPaise !== Number(initialOrder.amount_paise)) {
+        request.log.error({ paymentOrderId: initialOrder.id, providerRefundId: providerRefund.refundId }, "Razorpay refund response mismatch");
+        return reply.code(502).send({ error: "Razorpay refund details did not match the original payment. The payment remains unchanged for manual review." });
+      }
+
+      if (providerRefund.status !== "processed") {
+        await withUserTransaction(pool, owner.id, async client => {
+          await client.query(
+            `UPDATE payment_orders
+                SET status = CASE WHEN $2 = 'pending' THEN 'refund_pending' ELSE status END,
+                    provider_refund_id = $3,
+                    provider_refund_status = $2,
+                    provider_refund_requested_at = coalesce(provider_refund_requested_at, now()),
+                    provider_refund_updated_at = now(),
+                    updated_at = now()
+              WHERE id = $1 AND status IN ('verified', 'refund_pending')`,
+            [initialOrder.id, providerRefund.status, providerRefund.refundId]
+          );
+          await client.query(
+            `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
+             VALUES ($1, 'finance.payment.refund_provider_update', 'payment_order', $2, $3, $4::jsonb)`,
+            [owner.id, initialOrder.id, providerRefund.status === "pending" ? "pending" : "failure",
+             JSON.stringify({ providerRefundId: providerRefund.refundId, providerStatus: providerRefund.status })]
+          );
+        });
+        if (providerRefund.status === "pending") {
+          return reply.code(202).send({
+            refunded: false,
+            pending: true,
+            orderId: initialOrder.id,
+            providerRefundId: providerRefund.refundId,
+            message: "Razorpay accepted the refund but has not confirmed completion. The ledger and subscription remain unchanged until reconciliation confirms it."
+          });
+        }
+        return reply.code(502).send({
+          refunded: false,
+          pending: false,
+          orderId: initialOrder.id,
+          providerRefundId: providerRefund.refundId,
+          error: "Razorpay reports that the refund failed. No ledger reversal or subscription cancellation was recorded."
+        });
+      }
+
       try {
         const res = await withUserTransaction(pool, owner.id, async client => {
           const orderRes = await client.query<{
@@ -1882,14 +1969,28 @@ export async function registerFinanceRoutes(
             amount_paise: string;
             status: string;
             provider_order_id: string;
+            provider_refund_id: string | null;
           }>(
-            "SELECT id, user_id, order_kind, amount_paise::text, status, provider_order_id FROM payment_orders WHERE id = $1 FOR UPDATE",
+            "SELECT id, user_id, order_kind, amount_paise::text, status, provider_order_id, provider_refund_id FROM payment_orders WHERE id = $1 FOR UPDATE",
             [request.params.id]
           );
           const order = orderRes.rows[0];
           if (!order) throw Object.assign(new Error("Payment order not found."), { statusCode: 404 });
-          if (order.status !== "verified") {
-            throw Object.assign(new Error(`Only verified payments can be refunded (current status: ${order.status}).`), { statusCode: 409 });
+          if (order.status !== "verified" && order.status !== "refund_pending") {
+            throw Object.assign(new Error(`Only verified or pending-refund payments can be refunded (current status: ${order.status}).`), { statusCode: 409 });
+          }
+          if (order.provider_refund_id && order.provider_refund_id !== providerRefund.refundId) {
+            throw Object.assign(new Error("A different provider refund is already associated with this payment."), { statusCode: 409 });
+          }
+          if (!order.provider_refund_id) {
+            await client.query(
+              `UPDATE payment_orders
+                  SET provider_refund_id = $2, provider_refund_status = 'processed',
+                      provider_refund_requested_at = coalesce(provider_refund_requested_at, now()),
+                      provider_refund_updated_at = now(), updated_at = now()
+                WHERE id = $1`,
+              [order.id, providerRefund.refundId]
+            );
           }
 
           const amountPaise = Number(order.amount_paise);
@@ -1921,7 +2022,7 @@ export async function registerFinanceRoutes(
               ]
             });
             await client.query(
-              "UPDATE payment_orders SET status = 'reversed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
+              "UPDATE payment_orders SET status = 'reversed', provider_refund_status = 'processed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
               [order.id, refundTx]
             );
             return { refunded: true, orderId: order.id, referralClawedBackPaise: 0 };
@@ -1942,7 +2043,7 @@ export async function registerFinanceRoutes(
           });
 
           await client.query(
-            "UPDATE payment_orders SET status = 'refunded', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
+            "UPDATE payment_orders SET status = 'refunded', provider_refund_status = 'processed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
             [order.id, refundTx]
           );
           await client.query(
