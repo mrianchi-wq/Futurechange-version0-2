@@ -1,7 +1,10 @@
 import { apiRequest, type ApiSessionUser, type AppView } from "./api";
 
+export type AssistantChatMessage = { role: "user" | "model"; text: string };
+
 export type AssistantPromptRequest = {
   prompt: string;
+  history: AssistantChatMessage[];
   currentView: AppView;
   viewLabel: string;
   user: ApiSessionUser | null;
@@ -28,7 +31,7 @@ const VIEW_SUGGESTION_MAP: Partial<Record<AppView, { view: AppView; label: strin
   settings: { view: "settings", label: "Appearance Settings" }
 };
 
-/** Sends only the user's explicit prompt to the authenticated server-side AI route. */
+/** Sends the current message and a bounded conversation history to the authenticated AI route. */
 export async function submitAssistantPrompt(
   input: AssistantPromptRequest
 ): Promise<AssistantResponseResult> {
@@ -57,9 +60,13 @@ export async function submitAssistantPrompt(
     };
   }
 
+  const messages = [
+    ...input.history.slice(-18),
+    { role: "user" as const, text: input.prompt }
+  ];
   const result = await apiRequest<{ answer?: string; provider?: string; model?: string }>(
     "/ai/chat",
-    { method: "POST", body: { prompt: input.prompt } }
+    { method: "POST", body: { messages } }
   );
 
   if (result.ok && result.data?.answer) {
