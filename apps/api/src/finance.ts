@@ -1654,6 +1654,9 @@ export async function registerFinanceRoutes(
             service_revenue_paise: string;
             refunded_paise: string;
             failed_count: string;
+            pending_count: string;
+            verified_subscription_count: string;
+            pending_subscription_count: string;
           }>(
             `SELECT
                coalesce(sum(CASE WHEN status IN ('verified','refunded','reversed') THEN amount_paise ELSE 0 END), 0)::text AS verified_paise,
@@ -1661,7 +1664,10 @@ export async function registerFinanceRoutes(
                coalesce(sum(CASE WHEN status = 'verified' AND order_kind = 'subscription' THEN amount_paise ELSE 0 END), 0)::text AS subscription_revenue_paise,
                coalesce(sum(CASE WHEN status = 'verified' AND order_kind = 'paid_service' THEN amount_paise ELSE 0 END), 0)::text AS service_revenue_paise,
                coalesce(sum(CASE WHEN status IN ('refunded','reversed') THEN amount_paise ELSE 0 END), 0)::text AS refunded_paise,
-               count(*) FILTER (WHERE status = 'failed')::text AS failed_count
+               count(*) FILTER (WHERE status = 'failed')::text AS failed_count,
+               count(*) FILTER (WHERE status IN ('created','pending_verification'))::text AS pending_count,
+               count(*) FILTER (WHERE status = 'verified' AND order_kind = 'subscription')::text AS verified_subscription_count,
+               count(*) FILTER (WHERE status IN ('created','pending_verification') AND order_kind = 'subscription')::text AS pending_subscription_count
              FROM payment_orders`
           ),
           client.query<{ available_paise: string; pending_paise: string }>(
@@ -1752,6 +1758,9 @@ export async function registerFinanceRoutes(
             total_withdrawals_pending_paise: Number(withdrawalStats.rows[0]?.pending_paise ?? 0),
             total_refunds_paise: Number(paymentStats.rows[0]?.refunded_paise ?? 0),
             failed_transactions_count: Number(paymentStats.rows[0]?.failed_count ?? 0),
+            pending_transactions_count: Number(paymentStats.rows[0]?.pending_count ?? 0),
+            verified_subscription_payments_count: Number(paymentStats.rows[0]?.verified_subscription_count ?? 0),
+            pending_subscription_payments_count: Number(paymentStats.rows[0]?.pending_subscription_count ?? 0),
             open_fraud_alerts_count: openFraudCount,
             ledger_total_debits_paise: totalDebits,
             ledger_total_credits_paise: totalCredits,
