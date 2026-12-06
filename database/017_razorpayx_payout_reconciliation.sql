@@ -35,6 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawals_provider_payout_key
 
 CREATE TABLE IF NOT EXISTS financial_provider_webhook_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
   provider text NOT NULL CHECK (provider IN ('razorpay','razorpayx')),
   provider_event_id text NOT NULL,
   payload_sha256 text NOT NULL CHECK (payload_sha256 ~ '^[a-f0-9]{64}$'),
@@ -46,6 +47,9 @@ CREATE TABLE IF NOT EXISTS financial_provider_webhook_events (
   processed_at timestamptz,
   UNIQUE(provider, provider_event_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_financial_provider_webhook_events_user_received
+  ON financial_provider_webhook_events(user_id, received_at DESC);
 
 CREATE TABLE IF NOT EXISTS financial_reconciliation_runs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -91,11 +95,12 @@ ALTER TABLE financial_reconciliation_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE financial_reconciliation_items FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS financial_provider_webhook_events_owner_only ON financial_provider_webhook_events;
-CREATE POLICY financial_provider_webhook_events_owner_only
+DROP POLICY IF EXISTS financial_provider_webhook_events_user_isolation ON financial_provider_webhook_events;
+CREATE POLICY financial_provider_webhook_events_user_isolation
   ON financial_provider_webhook_events
   FOR ALL TO futurechange_app
-  USING (public.is_platform_billing_operator())
-  WITH CHECK (public.is_platform_billing_operator());
+  USING (user_id = public.current_app_user_id() OR public.is_platform_billing_operator())
+  WITH CHECK (user_id = public.current_app_user_id() OR public.is_platform_billing_operator());
 
 DROP POLICY IF EXISTS financial_reconciliation_runs_owner_only ON financial_reconciliation_runs;
 CREATE POLICY financial_reconciliation_runs_owner_only
@@ -114,3 +119,18 @@ CREATE POLICY financial_reconciliation_items_owner_only
 GRANT SELECT, INSERT, UPDATE ON financial_provider_webhook_events TO futurechange_app;
 GRANT SELECT, INSERT, UPDATE ON financial_reconciliation_runs TO futurechange_app;
 GRANT SELECT, INSERT, UPDATE ON financial_reconciliation_items TO futurechange_app;
+
+CREATE OR REPLACE FUNCTION public.lookup_withdrawal_owner(target_provider_payout_id text)
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+  SELECT user_id
+    FROM public.withdrawal_requests
+   WHERE provider_payout_id = target_provider_payout_id
+   LIMIT 1;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.lookup_withdrawal_owner(text) TO futurechange_app;
