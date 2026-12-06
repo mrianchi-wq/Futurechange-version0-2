@@ -45,6 +45,7 @@ export default defineConfig({
       "/private-resources": createApiProxyEntry(),
       "/activity-history": createApiProxyEntry(),
       "/job-applications": createApiProxyEntry(),
+      "/ai": createApiProxyEntry(),
       "/health": createApiProxyEntry()
     }
   }

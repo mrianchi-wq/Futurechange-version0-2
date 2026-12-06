@@ -4,6 +4,7 @@ import { Pool } from "pg";
 import { registerAuthRoutes } from "./auth.js";
 import { registerTenantRoutes } from "./tenancy.js";
 import { registerJobApplicationRoutes } from "./job-applications.js";
+import { registerAiAssistantRoutes } from "./ai-assistant.js";
 import { parseTrustProxy, registerHttpSecurity } from "./http-security.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -49,11 +50,12 @@ app.get("/health", async () => ({
 await registerAuthRoutes(app, pool);
 await registerTenantRoutes(app, pool);
 await registerJobApplicationRoutes(app, pool);
+await registerAiAssistantRoutes(app, pool);
 
 app.addHook("onClose", async () => {
   await pool.end();
 });
 
-const port = Number(process.env.API_PORT ?? 4000);
+const port = Number(process.env.PORT ?? process.env.API_PORT ?? 4000);
 await app.listen({ port, host: "0.0.0.0" });
 
