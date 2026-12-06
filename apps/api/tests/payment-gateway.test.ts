@@ -89,7 +89,7 @@ test("production live mode refuses Razorpay test credentials", async () => {
     RAZORPAY_KEY_SECRET: "secret",
     RAZORPAY_WEBHOOK_SECRET: "webhook-secret"
   }, async () => {
-    assert.throws(() => createPaymentGatewayProvider().getGatewayMode(), /Production live mode requires a Razorpay live key ID/);
+    assert.throws(() => createPaymentGatewayProvider().getGatewayMode(), /PAYMENT_GATEWAY_MODE=live requires a Razorpay live key ID/);
   });
 });
 
