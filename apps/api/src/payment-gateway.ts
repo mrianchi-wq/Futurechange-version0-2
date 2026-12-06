@@ -27,6 +27,13 @@ export interface PaymentVerificationResult {
   reason?: string;
 }
 
+export interface ProviderRefundResult {
+  refundId: string;
+  paymentId: string;
+  amountPaise: number;
+  status: "processed" | "pending" | "failed";
+}
+
 export interface PaymentGatewayProvider {
   getGatewayMode(): "sandbox" | "live";
   isLiveProviderConfigured(): boolean;
@@ -40,6 +47,13 @@ export interface PaymentGatewayProvider {
     payerUpiId?: string | null;
   }): Promise<GatewayOrderDetails>;
   verifyPaymentSignature(input: PaymentVerificationInput): Promise<PaymentVerificationResult>;
+  refundPayment(input: {
+    provider: PaymentProvider;
+    providerPaymentId: string;
+    amountPaise: number;
+    idempotencyKey: string;
+  }): Promise<ProviderRefundResult>;
+  fetchRefund(refundId: string): Promise<ProviderRefundResult>;
   verifyWebhookSignature(rawPayload: string, providedSignature: string): boolean;
   generateSandboxPaymentProof(params: {
     provider: PaymentProvider;
@@ -63,6 +77,14 @@ type RazorpayPaymentResponse = {
   currency?: string;
   status?: string;
   captured?: boolean;
+};
+
+type RazorpayRefundResponse = {
+  id?: string;
+  payment_id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
 };
 
 function resolveGatewaySigningSecret(): {
@@ -296,6 +318,42 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
         return { valid: false, reason: "Sandbox HMAC signature verification failed." };
       }
       return { valid: true };
+    },
+    async refundPayment({ provider, providerPaymentId, amountPaise, idempotencyKey }) {
+      const { razorpayApiMode } = resolveGatewaySigningSecret();
+      if (!razorpayApiMode || provider !== "razorpay_sandbox") {
+        throw new Error("A provider-backed Razorpay refund is unavailable for synthetic or unsupported payment providers.");
+      }
+      if (!providerPaymentId || !Number.isSafeInteger(amountPaise) || amountPaise < 100) {
+        throw new Error("A valid captured Razorpay payment ID and refund amount in paise are required.");
+      }
+      if (!/^[A-Za-z0-9_-]{10,64}$/.test(idempotencyKey)) {
+        throw new Error("Refund idempotency key must contain 10-64 letters, numbers, underscores, or hyphens.");
+      }
+      const refund = await razorpayRequest<RazorpayRefundResponse>(
+        `/payments/${encodeURIComponent(providerPaymentId)}/refund`,
+        {
+          method: "POST",
+          headers: { "X-Refund-Idempotency": idempotencyKey },
+          body: JSON.stringify({ amount: amountPaise })
+        }
+      );
+      if (!refund.id || refund.payment_id !== providerPaymentId || refund.amount !== amountPaise || refund.currency !== "INR") {
+        throw new Error("Razorpay refund response did not match the requested payment, amount, and currency.");
+      }
+      const status = refund.status === "processed" ? "processed" : refund.status === "failed" ? "failed" : "pending";
+      return { refundId: refund.id, paymentId: providerPaymentId, amountPaise, status };
+    },
+    async fetchRefund(refundId) {
+      const { razorpayApiMode } = resolveGatewaySigningSecret();
+      if (!razorpayApiMode) throw new Error("Razorpay refund lookup requires configured Razorpay API credentials.");
+      if (!/^rfnd_[A-Za-z0-9]+$/.test(refundId)) throw new Error("Invalid Razorpay refund ID.");
+      const refund = await razorpayRequest<RazorpayRefundResponse>(`/refunds/${encodeURIComponent(refundId)}`, { method: "GET" });
+      if (!refund.id || !refund.payment_id || !Number.isSafeInteger(refund.amount) || refund.amount <= 0 || refund.currency !== "INR") {
+        throw new Error("Razorpay returned an incomplete refund record.");
+      }
+      const status = refund.status === "processed" ? "processed" : refund.status === "failed" ? "failed" : "pending";
+      return { refundId: refund.id, paymentId: refund.payment_id, amountPaise: refund.amount, status };
     },
     verifyWebhookSignature(rawPayload, providedSignature) {
       const { secret, razorpayApiMode } = resolveGatewaySigningSecret();
