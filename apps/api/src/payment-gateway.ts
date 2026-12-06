@@ -76,6 +76,9 @@ function resolveGatewaySigningSecret(): {
   const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim();
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
   const sandboxSecret = process.env.PAYMENT_SANDBOX_WEBHOOK_SECRET?.trim();
+  if (modeEnv && modeEnv !== "live" && modeEnv !== "sandbox") {
+    throw new Error("PAYMENT_GATEWAY_MODE must be either sandbox or live.");
+  }
   const anyRazorpayCredential = Boolean(razorpaySecret || razorpayKeyId || webhookSecret);
   const allRazorpayCredentials = Boolean(razorpaySecret && razorpayKeyId && webhookSecret);
 
@@ -207,6 +210,10 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
         };
       }
 
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("Production payment orders require a configured Razorpay live provider. Synthetic sandbox orders are disabled.");
+      }
+
       const suffix = randomBytes(6).toString("hex");
       const prefix =
         provider === "indian_bank_neft_imps"
@@ -275,6 +282,9 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
             reason: "Unable to independently confirm the payment with Razorpay. Keep the order pending and retry."
           };
         }
+      }
+      if (process.env.NODE_ENV === "production") {
+        return { valid: false, reason: "Production payments require independent confirmation from a configured Razorpay provider. Sandbox proofs are not accepted." };
       }
       if (!signature) {
         return { valid: false, reason: "Sandbox payment verification requires its cryptographic proof." };
