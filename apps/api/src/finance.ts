@@ -1766,7 +1766,7 @@ export async function registerFinanceRoutes(
             );
             const w = found.rows[0];
             if (!w) throw Object.assign(new Error("Withdrawal request not found."), { statusCode: 404 });
-            if (["succeeded", "failed", "cancelled"].includes(w.status)) {
+            if (["failed", "cancelled"].includes(w.status) || (w.status === "succeeded" && !w.provider_payout_id)) {
               throw Object.assign(new Error(`Withdrawal is already finalized (${w.status}).`), { statusCode: 409 });
             }
             if (w.verification_status !== "verified" || !w.fund_account_id) {
