@@ -26,6 +26,7 @@ export default function PersistentAiAssistant({
 }: PersistentAiAssistantProps) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [freeAiNoticeAccepted, setFreeAiNoticeAccepted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [latestEntry, setLatestEntry] = useState<ComposerEntry | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -127,6 +128,11 @@ export default function PersistentAiAssistant({
           </div>
         )}
 
+        <label className="assistant-free-ai-notice">
+          <input type="checkbox" checked={freeAiNoticeAccepted} onChange={event => setFreeAiNoticeAccepted(event.target.checked)} />
+          <span>I understand my message will be sent to Google Gemini free AI service. Google may use free-tier content to improve its products. I will not include sensitive personal or account information.</span>
+        </label>
+
         <form className="assistant-composer" onSubmit={handleSubmit}>
           <span className="assistant-leading-icon" aria-hidden="true">
             <CompassAiIcon width={18} height={18} />
@@ -149,7 +155,7 @@ export default function PersistentAiAssistant({
           <button
             type="submit"
             className="assistant-send-btn"
-            disabled={busy || !input.trim()}
+            disabled={busy || !input.trim() || !freeAiNoticeAccepted}
             aria-label="Send message to FutureChange AI"
           >
             <SendArrowIcon width={18} height={18} />
