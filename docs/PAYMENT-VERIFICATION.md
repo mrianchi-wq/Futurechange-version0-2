@@ -55,6 +55,7 @@ When the API reports `sandbox_simulation_enabled: true`, the page offers only th
 ## Still blocked / release gates
 
 - Bank-account ownership verification is a separate integration. `bank_verification_configured` remains false; no bank account is marked live-verified by this adapter.
+- Automated payouts are not integrated. `payout_provider_configured` is explicitly false, and the Master Owner settlement action returns HTTP 503 instead of generating a placeholder UTR or marking money paid. Processing/failure review remains available; settlement must wait for an authorised payout adapter and provider-confirmed transfer result.
 - A customer-facing Plans & Billing screen is now wired to create subscription orders, launch Razorpay Checkout when provider keys are configured, submit the provider callback to backend verification, and display pending versus verified outcomes.
 - The local sandbox simulator is exposed to the UI only when the API explicitly reports `sandbox_simulation_enabled`; it is visibly labelled as synthetic and never represents a real charge.
 - The browser checkout flow still requires automated browser coverage and a genuine Razorpay test-account run.
