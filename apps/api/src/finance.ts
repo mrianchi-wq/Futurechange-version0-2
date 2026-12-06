@@ -1916,14 +1916,19 @@ export async function registerFinanceRoutes(
             amount_paise: string;
             status: string;
             payout_reference: string;
+            provider_payout_id: string | null;
+            provider_payout_status: string | null;
           }>(
-            "SELECT id, user_id, amount_paise::text, status, payout_reference FROM withdrawal_requests WHERE id = $1 FOR UPDATE",
+            "SELECT id, user_id, amount_paise::text, status, payout_reference, provider_payout_id, provider_payout_status FROM withdrawal_requests WHERE id = $1 FOR UPDATE",
             [request.params.id]
           );
           const w = wRes.rows[0];
           if (!w) throw Object.assign(new Error("Withdrawal request not found."), { statusCode: 404 });
           if (w.status === "succeeded" || w.status === "failed" || w.status === "cancelled") {
             throw Object.assign(new Error(`Withdrawal is already finalized (${w.status}).`), { statusCode: 409 });
+          }
+          if (request.body.action === "fail" && w.provider_payout_id) {
+            throw Object.assign(new Error("A provider payout already exists. Do not manually fail or release its wallet hold; reconcile the provider status instead."), { statusCode: 409 });
           }
 
           const amountPaise = Number(w.amount_paise);
