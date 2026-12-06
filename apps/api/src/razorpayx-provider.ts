@@ -135,10 +135,8 @@ export async function createRazorpayXFundAccount(input: RazorpayXFundAccountInpu
         account_type: "vpa",
         vpa: { address: input.vpa?.trim().toLowerCase() }
       };
-  if (input.type === "bank_account" && (!body.bank_account.name || !body.bank_account.ifsc || !body.bank_account.account_number)) {
     throw new Error("Bank fund account requires holder name, IFSC and account number.");
   }
-  if (input.type === "vpa" && !body.vpa.address) throw new Error("UPI fund account requires a VPA.");
   const result = await request<{ id?: string }>("/fund_accounts", {
     method: "POST",
     body: JSON.stringify(body)
