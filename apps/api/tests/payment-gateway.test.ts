@@ -132,6 +132,36 @@ test("Razorpay payment verification checks checkout HMAC and provider captured s
   });
 });
 
+test("Razorpay webhook-linked payment can be confirmed from provider API without browser signature", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "live",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-api-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      id: "pay_webhook_123",
+      order_id: "order_webhook_123",
+      amount: 129900,
+      currency: "INR",
+      status: "captured",
+      captured: true
+    }), { status: 200 })) as typeof fetch;
+    try {
+      const result = await createPaymentGatewayProvider().verifyPaymentSignature({
+        provider: "razorpay_sandbox",
+        providerOrderId: "order_webhook_123",
+        providerPaymentId: "pay_webhook_123",
+        amountPaise: 129900
+      });
+      assert.deepEqual(result, { valid: true });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 test("Razorpay verification rejects a payment that is not captured", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
