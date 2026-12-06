@@ -25,7 +25,7 @@ import {
 } from "./financial-crypto.js";
 import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
-import { createRazorpayXPayout, fetchRazorpayXPayout, type RazorpayXPayoutMode } from "./razorpayx-provider.js";
+import { createRazorpayXPayout, fetchRazorpayXPayout, verifyRazorpayXWebhookSignature, type RazorpayXPayoutMode } from "./razorpayx-provider.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
   "razorpay_sandbox",
@@ -2662,6 +2662,201 @@ export async function registerFinanceRoutes(
         return reply.send({ accepted: true, duplicate: true, verification: "already_recorded" });
       }
       return reply.send({ accepted: true, duplicate: false, verification: "pending_provider_api_confirmation" });
+    }
+  );
+
+  // 17. RazorpayX payout webhook: signed provider status is reconciled to the wallet ledger.
+  app.post<{
+    Body: {
+      event: string;
+      payload?: { payout?: { entity?: {
+        id?: string; status?: string; amount?: number; currency?: string; utr?: string | null;
+        reference_id?: string; fund_account_id?: string; failure_reason?: string | null;
+      } } };
+    };
+  }>(
+    "/finance/webhooks/razorpayx",
+    { config: { rateLimit: { max: 90, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const signature = typeof request.headers["x-razorpay-signature"] === "string"
+        ? request.headers["x-razorpay-signature"] : "";
+      const rawBody = (request as typeof request & { rawBody?: Buffer }).rawBody;
+      if (!rawBody || !signature || !verifyRazorpayXWebhookSignature(rawBody.toString("utf8"), signature)) {
+        return reply.code(401).send({ error: "Invalid RazorpayX webhook signature." });
+      }
+      const payout = request.body?.payload?.payout?.entity;
+      const event = request.body?.event;
+      const eventStatus: Record<string, string> = {
+        "payout.pending": "pending",
+        "payout.rejected": "rejected",
+        "payout.queued": "queued",
+        "payout.initiated": "processing",
+        "payout.processed": "processed",
+        "payout.reversed": "reversed",
+        "payout.failed": "failed",
+        "payout.cancelled": "cancelled"
+      };
+      const mappedStatus = event ? eventStatus[event] : undefined;
+      if (!payout?.id || !mappedStatus || !Number.isSafeInteger(payout.amount) ||
+          payout.amount === undefined || payout.amount <= 0 || payout.currency !== "INR") {
+        return reply.code(400).send({ error: "Unsupported or incomplete RazorpayX payout webhook." });
+      }
+      if (payout.status && payout.status !== mappedStatus) {
+        return reply.code(400).send({ error: "RazorpayX payout event and entity status do not match." });
+      }
+      const payloadSha256 = createHash("sha256").update(rawBody).digest("hex");
+      const eventHeader = request.headers["x-razorpay-event-id"];
+      const suppliedEventId = typeof eventHeader === "string" ? eventHeader.trim() : "";
+      if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 ||
+          Array.from(suppliedEventId).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) {
+        return reply.code(400).send({ error: "Invalid RazorpayX event ID header." });
+      }
+      const providerEventId = suppliedEventId || `sha256:${payloadSha256}`;
+      const ownerLookup = await pool.query<{ owner_id: string | null }>(
+        "SELECT public.lookup_withdrawal_owner($1) AS owner_id",
+        [payout.id]
+      );
+      const ownerId = ownerLookup.rows[0]?.owner_id;
+      if (!ownerId) return reply.code(404).send({ error: "Payout is not associated with a FutureChange withdrawal." });
+
+      const sanitizedPayload = {
+        payout_id: payout.id,
+        status: mappedStatus,
+        amount: payout.amount,
+        currency: payout.currency,
+        utr: payout.utr ?? null,
+        reference_id: payout.reference_id ?? null,
+        fund_account_id: payout.fund_account_id ?? null
+      };
+      const outcome = await withUserTransaction(pool, ownerId, async client => {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO financial_provider_webhook_events
+             (user_id, provider, provider_event_id, payload_sha256, event_type, payload)
+           VALUES ($1, 'razorpayx', $2, $3, $4, $5::jsonb)
+           ON CONFLICT DO NOTHING
+           RETURNING id`,
+          [ownerId, providerEventId, payloadSha256, event, JSON.stringify(sanitizedPayload)]
+        );
+        let eventRowId = inserted.rows[0]?.id;
+        if (!eventRowId) {
+          const prior = await client.query<{
+            id: string; user_id: string; provider_event_id: string; payload_sha256: string;
+            event_type: string; processing_status: string;
+          }>(
+            `SELECT id, user_id, provider_event_id, payload_sha256, event_type, processing_status
+               FROM financial_provider_webhook_events
+              WHERE provider = 'razorpayx' AND (provider_event_id = $1 OR payload_sha256 = $2)`,
+            [providerEventId, payloadSha256]
+          );
+          const previous = prior.rows[0];
+          if (prior.rows.length !== 1 || !previous || previous.user_id !== ownerId ||
+              previous.provider_event_id !== providerEventId || previous.payload_sha256 !== payloadSha256 ||
+              previous.event_type !== event) {
+            await recordFraudAlert(client, {
+              userId: ownerId, severity: "critical", alertType: "razorpayx_webhook_collision",
+              referenceType: "withdrawal_request", referenceId: null,
+              summary: "A RazorpayX webhook event ID or payload hash was reused with conflicting payout data.",
+              details: { providerEventId, payoutId: payout.id, event }
+            });
+            return { duplicate: false, conflict: true };
+          }
+          if (previous.processing_status === "processed") return { duplicate: true, conflict: false };
+          eventRowId = previous.id;
+        }
+
+        const withdrawal = await client.query<{
+          id: string; user_id: string; amount_paise: string; status: string; payout_reference: string;
+          provider_payout_id: string | null; provider_payout_status: string | null;
+          settlement_ledger_tx_id: string | null; fund_account_id: string | null;
+        }>(
+          `SELECT w.id, w.user_id, w.amount_paise::text, w.status, w.payout_reference,
+                  w.provider_payout_id, w.provider_payout_status, w.settlement_ledger_tx_id,
+                  COALESCE(ba.provider_fund_account_id, ua.provider_fund_account_id) AS fund_account_id
+             FROM withdrawal_requests w
+             LEFT JOIN user_bank_accounts ba ON ba.id = w.bank_account_id AND ba.user_id = w.user_id
+             LEFT JOIN user_upi_accounts ua ON ua.id = w.upi_account_id AND ua.user_id = w.user_id
+            WHERE w.provider_payout_id = $1
+            FOR UPDATE OF w`,
+          [payout.id]
+        );
+        const w = withdrawal.rows[0];
+        if (!w || w.user_id !== ownerId || Number(w.amount_paise) !== payout.amount ||
+            (payout.reference_id && payout.reference_id !== w.payout_reference) ||
+            (payout.fund_account_id && payout.fund_account_id !== w.fund_account_id)) {
+          await recordFraudAlert(client, {
+            userId: ownerId, severity: "critical", alertType: "razorpayx_webhook_payout_mismatch",
+            referenceType: "withdrawal_request", referenceId: w?.id ?? null,
+            summary: "RazorpayX payout webhook did not match the stored withdrawal amount, reference or beneficiary.",
+            details: { payoutId: payout.id, amount: payout.amount, referenceId: payout.reference_id ?? null, fundAccountId: payout.fund_account_id ?? null }
+          });
+          await client.query(
+            "UPDATE financial_provider_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+            [eventRowId]
+          );
+          return { duplicate: false, conflict: true };
+        }
+
+        await client.query(
+          "UPDATE withdrawal_requests SET provider_payout_status = $2, provider_payout_updated_at = now(), utr_number = coalesce($3, utr_number), failure_reason = $4 WHERE id = $1",
+          [w.id, mappedStatus, payout.utr ?? null, payout.failure_reason ?? null]
+        );
+        if (mappedStatus === "processed" && payout.utr && w.status !== "succeeded") {
+          const sysAccounts = await getSystemAccounts(client);
+          const settlementTxId = await postDoubleEntryTransaction(client, {
+            txType: "withdrawal_settled", referenceType: "withdrawal_request", referenceId: w.id,
+            idempotencyKey: `withdrawal_settle:${w.id}`,
+            description: `Provider-confirmed payout ${w.payout_reference} (UTR ${payout.utr})`,
+            createdByUserId: null,
+            metadata: { provider: "razorpayx", providerPayoutId: payout.id, utr: payout.utr, source: "signed_webhook" },
+            legs: [
+              { accountId: sysAccounts.SYS_WITHDRAWAL_CLEARING, userId: null, entrySide: "debit", amountPaise: payout.amount },
+              { accountId: sysAccounts.SYS_GATEWAY_CLEARING, userId: null, entrySide: "credit", amountPaise: payout.amount }
+            ]
+          });
+          await client.query(
+            "UPDATE withdrawal_requests SET status = 'succeeded', settlement_ledger_tx_id = $2, processed_at = coalesce(processed_at, now()), settled_at = now() WHERE id = $1",
+            [w.id, settlementTxId]
+          );
+        } else if (["failed", "rejected", "cancelled", "reversed"].includes(mappedStatus) && w.status !== "failed") {
+          const sysAccounts = await getSystemAccounts(client);
+          const walletIds = await ensureUserWalletIds(client, w.user_id);
+          const wasSettled = w.status === "succeeded";
+          const reversalTxId = await postDoubleEntryTransaction(client, {
+            txType: wasSettled ? "withdrawal_provider_reversal" : "withdrawal_failed_reversal",
+            referenceType: "withdrawal_request", referenceId: w.id,
+            idempotencyKey: `withdrawal_provider_reversal:${w.id}`,
+            description: `Provider-confirmed payout reversal for ${w.payout_reference}`,
+            createdByUserId: null,
+            metadata: { provider: "razorpayx", providerPayoutId: payout.id, providerStatus: mappedStatus, source: "signed_webhook" },
+            legs: [
+              { accountId: wasSettled ? sysAccounts.SYS_GATEWAY_CLEARING : sysAccounts.SYS_WITHDRAWAL_CLEARING, userId: null, entrySide: "debit", amountPaise: payout.amount },
+              { accountId: walletIds.availableId, userId: w.user_id, entrySide: "credit", amountPaise: payout.amount }
+            ]
+          });
+          await client.query(
+            "UPDATE withdrawal_requests SET status = 'failed', failure_reason = $2, settlement_ledger_tx_id = $3, failed_at = now() WHERE id = $1",
+            [w.id, payout.failure_reason || `RazorpayX payout ${mappedStatus}`, reversalTxId]
+          );
+        } else if (["queued", "pending", "processing"].includes(mappedStatus) && w.status !== "succeeded") {
+          await client.query(
+            "UPDATE withdrawal_requests SET status = 'processing', processed_at = coalesce(processed_at, now()) WHERE id = $1",
+            [w.id]
+          );
+        }
+        await client.query(
+          "UPDATE financial_provider_webhook_events SET processing_status = 'processed', processed_at = now() WHERE id = $1",
+          [eventRowId]
+        );
+        await client.query(
+          `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
+           VALUES ($1, 'finance.withdrawal.razorpayx_webhook', 'withdrawal_request', $2, 'success', $3::jsonb)`,
+          [ownerId, w.id, JSON.stringify({ payoutId: payout.id, status: mappedStatus, utr: payout.utr ?? null })]
+        );
+        return { duplicate: false, conflict: false };
+      });
+      if (outcome.conflict) return reply.code(409).send({ error: "RazorpayX payout webhook conflicts with stored withdrawal data; flagged for review." });
+      if (outcome.duplicate) return reply.send({ accepted: true, duplicate: true });
+      return reply.send({ accepted: true, duplicate: false, providerStatus: mappedStatus });
     }
   );
 }
