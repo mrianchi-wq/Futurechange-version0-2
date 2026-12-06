@@ -33,6 +33,12 @@ Use the webhook secret from the same Razorpay mode as the API key pair. The API 
 
 If the customer closes checkout before the browser callback, the authenticated verification endpoint can reconcile an order using the payment ID recorded from the signed webhook. The provider API must still confirm the captured payment.
 
+### Duplicate and out-of-order webhook protection
+
+Each signed Razorpay delivery is recorded in the tenant-scoped `payment_webhook_events` inbox before its payment-order state is changed. The preferred deduplication key is Razorpay's `x-razorpay-event-id` header; when that header is absent, the SHA-256 hash of the exact signed request bytes is used as a deterministic fallback. The database enforces a unique provider/event key, so retries do not repeat payment-state changes or duplicate audit entries.
+
+The inbox stores only event metadata and a payload hash, not the raw payment payload. It is protected by forced row-level security. Reuse of an event ID with different payload/order data, or a captured event that conflicts with an already-associated payment ID, is flagged for review and rejected. A late `payment.failed` delivery cannot downgrade an order already carrying a captured payment ID into a failed state. Captured events remain pending until provider API confirmation.
+
 ## Owner reporting
 
 The Master Owner financial report is served by `GET /owner/finance/overview` and displays:
@@ -59,7 +65,7 @@ When the API reports `sandbox_simulation_enabled: true`, the page offers only th
 - A customer-facing Plans & Billing screen is now wired to create subscription orders, launch Razorpay Checkout when provider keys are configured, submit the provider callback to backend verification, and display pending versus verified outcomes.
 - The local sandbox simulator is exposed to the UI only when the API explicitly reports `sandbox_simulation_enabled`; it is visibly labelled as synthetic and never represents a real charge.
 - The browser checkout flow still requires automated browser coverage and a genuine Razorpay test-account run.
-- Webhook delivery, retries, duplicate event handling, refunds, and scheduled reconciliation need provider-account integration tests.
+- Webhook deduplication, event collision handling, out-of-order event guards, and tenant isolation are implemented with PostgreSQL integration assertions; end-to-end delivery against a genuine Razorpay test account and scheduled reconciliation still need provider-account testing.
 - A genuine Razorpay test account must be configured and exercised before considering the provider test stage complete.
 - Live payments require independent security review, production secret configuration, reconciliation tests, and explicit Master Owner release approval.
 
