@@ -21,7 +21,7 @@ type PlansResponse = {
 };
 
 type CreatedOrder = {
-  order: { id: string; provider_order_id: string; amount_paise: number; status: string };
+  order: { id: string; provider_order_id: string; amount_paise: number | string; status: string };
   gatewayDetails: {
     providerOrderId: string;
     gatewayMode: "sandbox" | "live";
@@ -155,6 +155,7 @@ export default function SubscriptionBillingView({
     setBusy(true);
     setError(null);
     setMessage(null);
+    let checkoutOpened = false;
     try {
       const created = await apiRequest<CreatedOrder>("/finance/payments/orders", {
         body: {
@@ -187,7 +188,7 @@ export default function SubscriptionBillingView({
       if (!Checkout) throw new Error("Razorpay Checkout is unavailable.");
       const checkout = new Checkout({
         key: gatewayDetails.checkoutKeyId,
-        amount: order.amount_paise,
+        amount: Number(order.amount_paise),
         currency: "INR",
         name: "FutureChange",
         description: plan.name,
@@ -204,14 +205,18 @@ export default function SubscriptionBillingView({
           }
         },
         modal: {
-          ondismiss: () => setMessage("Checkout was closed. If you completed payment, refresh or contact support while provider verification is pending.")
+          ondismiss: () => {
+            setBusy(false);
+            setMessage("Checkout was closed. If you completed payment, refresh or contact support while provider verification is pending.");
+          }
         }
       });
+      checkoutOpened = true;
       checkout.open();
     } catch (checkoutError) {
       setError(checkoutError instanceof Error ? checkoutError.message : "Checkout could not be started.");
     } finally {
-      setBusy(false);
+      if (!checkoutOpened) setBusy(false);
     }
   }
 
