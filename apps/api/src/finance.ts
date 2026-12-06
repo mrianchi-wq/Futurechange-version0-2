@@ -2354,7 +2354,7 @@ export async function registerFinanceRoutes(
               severity: "high",
               alertType: "payment_webhook_event_collision",
               referenceType: "payment_order",
-              referenceId: providerOrderId,
+              referenceId: null,
               summary: "A previously received provider webhook event ID was reused with different payment data.",
               details: { providerEventId, providerOrderId, event }
             });
@@ -2377,8 +2377,8 @@ export async function registerFinanceRoutes(
             [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId, providerEventId })]
           );
         } else {
-          const order = await client.query<{ status: string; provider_payment_id: string | null }>(
-            `SELECT status, provider_payment_id FROM payment_orders
+          const order = await client.query<{ id: string; status: string; provider_payment_id: string | null }>(
+            `SELECT id, status, provider_payment_id FROM payment_orders
               WHERE provider_order_id = $1 FOR UPDATE`,
             [providerOrderId]
           );
@@ -2396,7 +2396,7 @@ export async function registerFinanceRoutes(
               severity: "critical",
               alertType: "captured_webhook_after_payment_reversal",
               referenceType: "payment_order",
-              referenceId: providerOrderId,
+              referenceId: current.id,
               summary: "A captured webhook arrived for an order already marked refunded or reversed; automatic state changes were blocked.",
               details: { providerOrderId, providerPaymentId, status: current.status }
             });
