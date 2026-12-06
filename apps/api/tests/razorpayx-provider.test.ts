@@ -3,12 +3,12 @@ import { createHmac } from "node:crypto";
 import testCase from "node:test";
 import {
   createRazorpayXPayout,
-  createRazorpayXValidation,
+  createRazorpayXBankValidation,
   isRazorpayXConfigured,
   verifyRazorpayXWebhookSignature
 } from "../src/razorpayx-provider.js";
 
-const KEYS = ["RAZORPAYX_KEY_ID","RAZORPAYX_KEY_SECRET","RAZORPAYX_SOURCE_ACCOUNT_NUMBER","RAZORPAYX_WEBHOOK_SECRET"] as const;
+const KEYS = ["RAZORPAYX_KEY_ID","RAZORPAYX_KEY_SECRET","RAZORPAYX_SOURCE_ACCOUNT_NUMBER","RAZORPAYX_WEBHOOK_SECRET","RAZORPAYX_LIVE_PAYOUTS_ENABLED","RAZORPAYX_LIVE_VALIDATION_ENABLED"] as const;
 async function withRazorpayXEnv(values: Partial<Record<(typeof KEYS)[number], string>>, run: () => Promise<void>) {
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   const originalFetch = globalThis.fetch;
@@ -84,7 +84,7 @@ testCase("RazorpayX validation only returns provider-supplied beneficiary status
         utr: "TEST-REFERENCE"
       }), { status: 200 });
     }) as typeof fetch;
-    const result = await createRazorpayXValidation("fa_123456789", "FC-BENEFICIARY-123");
+    const result = await createRazorpayXBankValidation("fa_123456789", "FC-BENEFICIARY-123");
     assert.equal(body.source_account_number, "source-placeholder");
     assert.deepEqual(body.fund_account, { id: "fa_123456789" });
     assert.equal(result.status, "completed");
