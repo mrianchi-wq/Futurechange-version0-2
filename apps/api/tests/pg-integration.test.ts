@@ -1150,7 +1150,15 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         );
         const afterRefundBody = JSON.stringify({
           event: "payment.captured",
-          payload: { payment: { entity: { id: "pay_webhook_integration_123", order_id: webhookOrder.providerOrderId } } }
+          payload: {
+            payment: {
+              entity: {
+                id: "pay_webhook_integration_123",
+                order_id: webhookOrder.providerOrderId,
+                captured: true
+              }
+            }
+          }
         });
         const afterRefund = await app.inject({
           method: "POST",
