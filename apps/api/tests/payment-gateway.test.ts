@@ -291,3 +291,42 @@ test("sandbox order and sandbox proof verification continue to work", async () =
     assert.equal(verified.valid, true);
   });
 });
+
+
+test("production refuses synthetic sandbox order creation without a live provider", async () => {
+  await withEnv({
+    NODE_ENV: "production",
+    PAYMENT_GATEWAY_MODE: "sandbox",
+    PAYMENT_SANDBOX_WEBHOOK_SECRET: "sandbox-secret-at-least-16"
+  }, async () => {
+    const gateway = createPaymentGatewayProvider();
+    assert.equal(gateway.isSandboxSimulationEnabled(), false);
+    await assert.rejects(
+      gateway.createOrder({
+        internalOrderId: "12345678-1234-1234-1234-123456789012",
+        provider: "razorpay_sandbox",
+        paymentMethod: "gateway_checkout",
+        amountPaise: 2500
+      }),
+      /Production payment orders require a configured Razorpay live provider/
+    );
+    const verification = await gateway.verifyPaymentSignature({
+      provider: "razorpay_sandbox",
+      providerOrderId: "order_sbx_123",
+      providerPaymentId: "pay_sbx_123",
+      signature: "a".repeat(64),
+      amountPaise: 2500
+    });
+    assert.equal(verification.valid, false);
+    assert.match(verification.reason ?? "", /Production payments require independent confirmation/);
+  });
+});
+
+test("unknown payment gateway mode is rejected instead of silently falling back to sandbox", async () => {
+  await withEnv({ PAYMENT_GATEWAY_MODE: "production-live-ish" }, async () => {
+    assert.throws(
+      () => createPaymentGatewayProvider().getGatewayMode(),
+      /PAYMENT_GATEWAY_MODE must be either sandbox or live/
+    );
+  });
+});
