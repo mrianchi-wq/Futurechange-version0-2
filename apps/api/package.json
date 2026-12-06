@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",
-    "test:pg": "tsx --test tests/pg-integration.test.ts"
+    "test:pg": "tsx --test tests/pg-integration.test.ts",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@fastify/rate-limit": "^10.2.1",
