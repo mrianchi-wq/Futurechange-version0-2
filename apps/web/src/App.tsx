@@ -4,6 +4,7 @@ import AgencyDashboardView from "./components/AgencyDashboardView";
 import AiCareerAssistantView from "./components/AiCareerAssistantView";
 import AuthOnboardingView from "./components/AuthOnboardingView";
 import BusinessDashboardView from "./components/BusinessDashboardView";
+import SubscriptionBillingView from "./components/SubscriptionBillingView";
 import CinematicBackground from "./components/CinematicBackground";
 import {
   BellActivityIcon,
@@ -51,7 +52,8 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Platform",
     items: [
       { id: "landing", label: "Public Overview", icon: HomeIcon },
-      { id: "auth", label: "Account & Onboarding", icon: UserCheckIcon }
+      { id: "auth", label: "Account & Onboarding", icon: UserCheckIcon },
+      { id: "billing", label: "Plans & Billing", icon: LayersBusinessIcon }
     ]
   },
   {
@@ -95,7 +97,8 @@ const VIEW_TITLES: Record<AppView, string> = {
   workspaces: "Workspaces, Team & Data Permissions",
   activity: "Notifications & Activity History",
   settings: "Settings & Appearance",
-  "owner-admin": "Master Owner Administration"
+  "owner-admin": "Master Owner Administration",
+  billing: "Plans & Subscription Billing"
 };
 
 let initialCheckPromise: Promise<{ online: boolean; user: ApiSessionUser | null }> | null = null;
@@ -398,6 +401,7 @@ export default function App() {
                     {view === "settings" && (
                       <SettingsAppearanceView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
                     )}
+                    {view === "billing" && <SubscriptionBillingView user={user} onNavigate={navigateTo} />}
                     {view === "owner-admin" && (
                       <MasterOwnerAdminView
                         user={user}
