@@ -43,7 +43,8 @@ const MIGRATIONS = [
   "011_owner_identity_management.sql",
   "012_rls_policy_fixes.sql",
   "013_financial_system.sql",
-  "014_ai_chatbot.sql"
+  "014_ai_chatbot.sql",
+  "015_payment_webhook_idempotency.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -115,7 +116,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '014_ai_chatbot' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
@@ -1041,7 +1042,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
     });
 
     try {
-      // 1. Verify FORCE ROW LEVEL SECURITY and schema_migrations entry for 014
+      // 1. Verify FORCE ROW LEVEL SECURITY and schema_migrations entry for 015
       const migRow = await adminPool.query(
         "SELECT 1 FROM schema_migrations WHERE version = '014_ai_chatbot' LIMIT 1"
       );
@@ -1056,6 +1057,22 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)`
       );
       assert.equal(missingAiRls.rowCount, 0);
+
+      const webhookMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
+      );
+      assert.equal(webhookMigration.rowCount, 1);
+      const webhookRls = await adminPool.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'public.payment_webhook_events'::regclass"
+      );
+      assert.equal(webhookRls.rows[0]?.relrowsecurity, true);
+      assert.equal(webhookRls.rows[0]?.relforcerowsecurity, true);
+      const webhookUnique = await adminPool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM pg_indexes
+          WHERE schemaname = 'public' AND tablename = 'payment_webhook_events'
+            AND indexdef ILIKE '%UNIQUE%provider%provider_event_id%'`
+      );
+      assert.equal(Number(webhookUnique.rows[0]?.count ?? 0) >= 1, true);
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
