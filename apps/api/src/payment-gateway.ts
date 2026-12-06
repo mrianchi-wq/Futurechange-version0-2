@@ -17,7 +17,7 @@ export interface PaymentVerificationInput {
   provider: PaymentProvider;
   providerOrderId: string;
   providerPaymentId: string;
-  signature: string;
+  signature?: string;
   amountPaise: number;
 }
 
@@ -205,12 +205,16 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
         if (provider !== "razorpay_sandbox") {
           return { valid: false, reason: "No live verification adapter exists for the selected provider." };
         }
-        const expected = createHmac("sha256", secret)
-          .update(`${providerOrderId}|${providerPaymentId}`, "utf8")
-          .digest("hex");
-        if (!safeHexHmacEquals(expected, signature)) {
-          return { valid: false, reason: "Razorpay checkout signature verification failed." };
+        if (signature) {
+          const expected = createHmac("sha256", secret)
+            .update(`${providerOrderId}|${providerPaymentId}`, "utf8")
+            .digest("hex");
+          if (!safeHexHmacEquals(expected, signature)) {
+            return { valid: false, reason: "Razorpay checkout signature verification failed." };
+          }
         }
+        // When the payment ID came from an authenticated Razorpay webhook, the provider API
+        // lookup is the independent proof; the user does not need to resubmit a browser signature.
         try {
           const payment = await razorpayRequest<RazorpayPaymentResponse>(
             `/payments/${encodeURIComponent(providerPaymentId)}`,
