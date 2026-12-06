@@ -1808,8 +1808,11 @@ export async function registerFinanceRoutes(
                 idempotencyKey: reserved.idempotencyKey
               });
           await withUserTransaction(pool, owner.id, async client => {
-            const current = await client.query<{ provider_payout_id: string | null; amount_paise: string }>(
-              "SELECT provider_payout_id, amount_paise::text FROM withdrawal_requests WHERE id = $1 FOR UPDATE",
+            const current = await client.query<{
+              provider_payout_id: string | null; amount_paise: string; user_id: string;
+              payout_reference: string; status: string; settlement_ledger_tx_id: string | null;
+            }>(
+              "SELECT provider_payout_id, amount_paise::text, user_id, payout_reference, status, settlement_ledger_tx_id FROM withdrawal_requests WHERE id = $1 FOR UPDATE",
               [reserved.id]
             );
             if (!current.rows[0] || Number(current.rows[0].amount_paise) !== providerResult.amountPaise) {
@@ -1826,6 +1829,33 @@ export async function registerFinanceRoutes(
                 WHERE id = $1`,
               [reserved.id, providerResult.id, providerResult.status, providerResult.utr, providerResult.failureReason]
             );
+            if (providerResult.status === "processed" && providerResult.utr && !current.rows[0].settlement_ledger_tx_id) {
+              if (current.rows[0].status === "succeeded") {
+                throw new Error("Withdrawal is already settled but has no settlement ledger reference; manual reconciliation required.");
+              }
+              const sysAccounts = await getSystemAccounts(client);
+              const amountPaise = Number(current.rows[0].amount_paise);
+              const settlementTxId = await postDoubleEntryTransaction(client, {
+                txType: "withdrawal_settled",
+                referenceType: "withdrawal_request",
+                referenceId: reserved.id,
+                idempotencyKey: `withdrawal_settle:${reserved.id}`,
+                description: `Provider-confirmed payout ${current.rows[0].payout_reference} (UTR ${providerResult.utr})`,
+                createdByUserId: owner.id,
+                metadata: { provider: "razorpayx", providerPayoutId: providerResult.id, utr: providerResult.utr },
+                legs: [
+                  { accountId: sysAccounts.SYS_WITHDRAWAL_CLEARING, userId: null, entrySide: "debit", amountPaise },
+                  { accountId: sysAccounts.SYS_GATEWAY_CLEARING, userId: null, entrySide: "credit", amountPaise }
+                ]
+              });
+              await client.query(
+                `UPDATE withdrawal_requests
+                    SET status = 'succeeded', settlement_ledger_tx_id = $2,
+                        processed_at = coalesce(processed_at, now()), settled_at = now()
+                  WHERE id = $1`,
+                [reserved.id, settlementTxId]
+              );
+            }
             await client.query(
               `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
                VALUES ($1, 'finance.withdrawal.provider_submitted', 'withdrawal_request', $2, 'success', $3::jsonb)`,
