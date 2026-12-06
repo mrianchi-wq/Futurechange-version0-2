@@ -197,8 +197,8 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       };
     },
     async verifyPaymentSignature({ provider, providerOrderId, providerPaymentId, signature, amountPaise }) {
-      if (!providerOrderId || !providerPaymentId || !signature) {
-        return { valid: false, reason: "Missing gateway order ID, payment ID, or cryptographic signature." };
+      if (!providerOrderId || !providerPaymentId) {
+        return { valid: false, reason: "Missing gateway order ID or payment ID." };
       }
       const { secret, mode } = resolveGatewaySigningSecret();
       if (mode === "live") {
@@ -244,6 +244,9 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
             reason: "Unable to independently confirm the payment with Razorpay. Keep the order pending and retry."
           };
         }
+      }
+      if (!signature) {
+        return { valid: false, reason: "Sandbox payment verification requires its cryptographic proof." };
       }
       const expected = createHmac("sha256", secret)
         .update(`${providerOrderId}|${providerPaymentId}|${amountPaise}`, "utf8")
