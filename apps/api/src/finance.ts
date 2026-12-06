@@ -25,6 +25,7 @@ import {
 } from "./financial-crypto.js";
 import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
+import { createRazorpayXPayout, fetchRazorpayXPayout } from "./razorpayx-provider.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
   "razorpay_sandbox",
@@ -1710,7 +1711,7 @@ export async function registerFinanceRoutes(
   // 12. Master Owner Payout Processing (requires single-use billing.manage Security PIN grant)
   app.post<{
     Params: { id: string };
-    Body: { action: "mark_processing" | "settle" | "fail"; utrNumber?: string; failureReason?: string };
+    Body: { action: "mark_processing" | "submit_payout" | "settle" | "fail"; utrNumber?: string; failureReason?: string };
   }>(
     "/owner/finance/withdrawals/:id/process",
     {
@@ -1721,7 +1722,7 @@ export async function registerFinanceRoutes(
           additionalProperties: false,
           required: ["action"],
           properties: {
-            action: { type: "string", enum: ["mark_processing", "settle", "fail"] },
+            action: { type: "string", enum: ["mark_processing", "submit_payout", "settle", "fail"] },
             utrNumber: { type: "string", minLength: 6, maxLength: 64 },
             failureReason: { type: "string", minLength: 3, maxLength: 240 }
           }
@@ -1737,8 +1738,118 @@ export async function registerFinanceRoutes(
       if (!owner) return reply.code(401).send({ error: "Authentication required." });
       if (request.body.action === "settle") {
         return reply.code(503).send({
-          error: "Payout settlement is disabled because no verified payout-provider adapter is configured. FutureChange will not mark a payout successful or invent a UTR."
+          error: "Manual payout settlement is disabled. Only a provider-confirmed payout status and UTR may settle the ledger."
         });
+      }
+
+      if (request.body.action === "submit_payout") {
+        try {
+          const reserved = await withUserTransaction(pool, owner.id, async client => {
+            const found = await client.query<{
+              id: string; user_id: string; amount_paise: string; status: string;
+              payout_reference: string; payout_channel: "bank_transfer" | "upi";
+              fund_account_id: string | null; verification_status: string | null;
+              provider_payout_id: string | null; provider_payout_status: string | null;
+              provider_payout_idempotency_key: string | null; provider_payout_payload_hash: string | null;
+            }>(
+              `SELECT w.id, w.user_id, w.amount_paise::text, w.status, w.payout_reference, w.payout_channel,
+                      COALESCE(ba.provider_fund_account_id, ua.provider_fund_account_id) AS fund_account_id,
+                      COALESCE(ba.verification_status, ua.verification_status) AS verification_status,
+                      w.provider_payout_id, w.provider_payout_status,
+                      w.provider_payout_idempotency_key, w.provider_payout_payload_hash
+                 FROM withdrawal_requests w
+                 LEFT JOIN user_bank_accounts ba ON ba.id = w.bank_account_id AND ba.user_id = w.user_id
+                 LEFT JOIN user_upi_accounts ua ON ua.id = w.upi_account_id AND ua.user_id = w.user_id
+                WHERE w.id = $1
+                FOR UPDATE OF w`,
+              [request.params.id]
+            );
+            const w = found.rows[0];
+            if (!w) throw Object.assign(new Error("Withdrawal request not found."), { statusCode: 404 });
+            if (["succeeded", "failed", "cancelled"].includes(w.status)) {
+              throw Object.assign(new Error(`Withdrawal is already finalized (${w.status}).`), { statusCode: 409 });
+            }
+            if (w.verification_status !== "verified" || !w.fund_account_id) {
+              throw Object.assign(new Error("A provider-verified bank or UPI beneficiary is required before payout."), { statusCode: 409 });
+            }
+            const mode = w.payout_channel === "upi" ? "UPI" : "IMPS";
+            const payloadHash = createHash("sha256")
+              .update(JSON.stringify({ withdrawalId: w.id, fundAccountId: w.fund_account_id, amountPaise: Number(w.amount_paise), mode }))
+              .digest("hex");
+            if (w.provider_payout_payload_hash && w.provider_payout_payload_hash !== payloadHash) {
+              throw Object.assign(new Error("Stored payout request does not match the original beneficiary or amount. Manual review required."), { statusCode: 409 });
+            }
+            const idempotencyKey = w.provider_payout_idempotency_key || randomUUID();
+            await client.query(
+              `UPDATE withdrawal_requests
+                  SET provider_payout_idempotency_key = $2,
+                      provider_payout_payload_hash = $3,
+                      provider_payout_attempt = CASE WHEN provider_payout_idempotency_key IS NULL THEN provider_payout_attempt + 1 ELSE provider_payout_attempt END,
+                      provider_payout_updated_at = now(),
+                      status = CASE WHEN status = 'pending' THEN 'processing' ELSE status END,
+                      processed_at = coalesce(processed_at, now())
+                WHERE id = $1`,
+              [w.id, idempotencyKey, payloadHash]
+            );
+            return {
+              id: w.id, amountPaise: Number(w.amount_paise), payoutReference: w.payout_reference,
+              fundAccountId: w.fund_account_id, mode, idempotencyKey,
+              providerPayoutId: w.provider_payout_id
+            };
+          });
+
+          const providerResult = reserved.providerPayoutId
+            ? await fetchRazorpayXPayout(reserved.providerPayoutId)
+            : await createRazorpayXPayout({
+                fundAccountId: reserved.fundAccountId,
+                amountPaise: reserved.amountPaise,
+                mode: reserved.mode,
+                referenceId: reserved.payoutReference,
+                idempotencyKey: reserved.idempotencyKey
+              });
+          await withUserTransaction(pool, owner.id, async client => {
+            const current = await client.query<{ provider_payout_id: string | null; amount_paise: string }>(
+              "SELECT provider_payout_id, amount_paise::text FROM withdrawal_requests WHERE id = $1 FOR UPDATE",
+              [reserved.id]
+            );
+            if (!current.rows[0] || Number(current.rows[0].amount_paise) !== providerResult.amountPaise) {
+              throw new Error("Withdrawal changed while the provider payout was being submitted; reconciliation required.");
+            }
+            if (current.rows[0].provider_payout_id && current.rows[0].provider_payout_id !== providerResult.id) {
+              throw new Error("Provider payout ID conflict detected; payout requires manual reconciliation.");
+            }
+            await client.query(
+              `UPDATE withdrawal_requests
+                  SET provider_payout_id = $2, provider_payout_status = $3,
+                      provider_payout_updated_at = now(), utr_number = coalesce($4, utr_number),
+                      failure_reason = $5
+                WHERE id = $1`,
+              [reserved.id, providerResult.id, providerResult.status, providerResult.utr, providerResult.failureReason]
+            );
+            await client.query(
+              `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
+               VALUES ($1, 'finance.withdrawal.provider_submitted', 'withdrawal_request', $2, 'success', $3::jsonb)`,
+              [owner.id, reserved.id, JSON.stringify({ providerPayoutId: providerResult.id, providerStatus: providerResult.status })]
+            );
+          });
+          return reply.code(202).send({
+            withdrawalId: reserved.id,
+            providerPayoutId: providerResult.id,
+            providerStatus: providerResult.status,
+            utr: providerResult.utr,
+            settled: false,
+            message: "Provider payout submitted. The wallet ledger remains held until a verified provider terminal event is reconciled."
+          });
+        } catch (err) {
+          const statusCode = (err as { statusCode?: number }).statusCode;
+          if (statusCode) return reply.code(statusCode).send({ error: (err as Error).message });
+          request.log.error({ err, withdrawalId: request.params.id }, "RazorpayX payout submission or persistence failed");
+          return reply.code(202).send({
+            withdrawalId: request.params.id,
+            status: "provider_result_unknown",
+            message: "The payout request may have reached the provider. FutureChange has retained its idempotency key; do not create a second payout. Retry the same operation or reconcile the provider record."
+          });
+        }
       }
 
       try {
