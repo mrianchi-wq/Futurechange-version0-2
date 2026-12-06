@@ -349,7 +349,8 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       if (!razorpayApiMode) throw new Error("Razorpay refund lookup requires configured Razorpay API credentials.");
       if (!/^rfnd_[A-Za-z0-9]+$/.test(refundId)) throw new Error("Invalid Razorpay refund ID.");
       const refund = await razorpayRequest<RazorpayRefundResponse>(`/refunds/${encodeURIComponent(refundId)}`, { method: "GET" });
-      if (!refund.id || !refund.payment_id || !Number.isSafeInteger(refund.amount) || refund.amount <= 0 || refund.currency !== "INR") {
+      if (!refund.id || !refund.payment_id || typeof refund.amount !== "number" ||
+          !Number.isSafeInteger(refund.amount) || refund.amount <= 0 || refund.currency !== "INR") {
         throw new Error("Razorpay returned an incomplete refund record.");
       }
       const status = refund.status === "processed" ? "processed" : refund.status === "failed" ? "failed" : "pending";
