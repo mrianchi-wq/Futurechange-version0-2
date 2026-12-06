@@ -23,6 +23,7 @@ export interface PaymentVerificationInput {
 
 export interface PaymentVerificationResult {
   valid: boolean;
+  retryable?: boolean;
   reason?: string;
 }
 
@@ -212,22 +213,29 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
             `/payments/${encodeURIComponent(providerPaymentId)}`,
             { method: "GET" }
           );
-          if (
-            payment.id !== providerPaymentId ||
-            payment.order_id !== providerOrderId ||
-            payment.amount !== amountPaise ||
-            payment.currency !== "INR" ||
-            payment.status !== "captured" ||
-            payment.captured !== true
-          ) {
+          if (payment.id !== providerPaymentId || payment.order_id !== providerOrderId) {
+            return { valid: false, reason: "Razorpay payment ID or order ID does not match this checkout." };
+          }
+          if (payment.amount !== amountPaise || payment.currency !== "INR") {
+            return { valid: false, reason: "Razorpay payment amount or currency does not match the stored order." };
+          }
+          if (payment.status === "failed") {
+            return { valid: false, reason: "Razorpay confirms that this payment failed." };
+          }
+          if (payment.status !== "captured" || payment.captured !== true) {
             return {
               valid: false,
-              reason: "Razorpay payment is not captured or its order, amount, or currency does not match."
+              retryable: true,
+              reason: "Razorpay has not captured this payment yet. Keep the subscription pending and check again."
             };
           }
           return { valid: true };
         } catch {
-          return { valid: false, reason: "Unable to independently confirm the payment with Razorpay. Keep the order pending and retry." };
+          return {
+            valid: false,
+            retryable: true,
+            reason: "Unable to independently confirm the payment with Razorpay. Keep the order pending and retry."
+          };
         }
       }
       const expected = createHmac("sha256", secret)
