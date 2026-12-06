@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,6 +161,20 @@ async function buildApiApp(
   aiOptions?: AiRoutesOptions
 ) {
   const app = Fastify({ logger: false, trustProxy: true });
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "buffer" },
+    (request, body, done) => {
+      const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      (request as typeof request & { rawBody?: Buffer }).rawBody = rawBody;
+      try {
+        done(null, JSON.parse(rawBody.toString("utf8")));
+      } catch (error) {
+        done(error as Error);
+      }
+    }
+  );
   registerHttpSecurity(app);
   await app.register(rateLimit, { global: false, hook: "preHandler" });
   await registerAuthRoutes(app, pool, contactDelivery ? { contactDelivery } : {});
@@ -1011,6 +1025,92 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       });
       assert.equal(webhookOrder.first, 1);
       assert.equal(webhookOrder.duplicate, 0);
+
+      // Exercise the actual signed webhook route: exact retries deduplicate, event-ID collisions reject,
+      // and a late failure event cannot downgrade a payment already awaiting captured-payment verification.
+      const previousWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+      const webhookSecret = "razorpay-webhook-integration-secret";
+      process.env.RAZORPAY_WEBHOOK_SECRET = webhookSecret;
+      try {
+        const capturedBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_webhook_integration_123", order_id: webhookOrder.providerOrderId } } }
+        });
+        const capturedSignature = createHmac("sha256", webhookSecret).update(capturedBody).digest("hex");
+        const webhookHeaders = {
+          "content-type": "application/json",
+          "x-razorpay-signature": capturedSignature,
+          "x-razorpay-event-id": "evt_route_capture_0001"
+        };
+        const firstDelivery = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: webhookHeaders,
+          payload: capturedBody
+        });
+        assert.equal(firstDelivery.statusCode, 200);
+        assert.equal(firstDelivery.json().duplicate, false);
+
+        const retryDelivery = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: webhookHeaders,
+          payload: capturedBody
+        });
+        assert.equal(retryDelivery.statusCode, 200);
+        assert.equal(retryDelivery.json().duplicate, true);
+
+        const conflictingBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_different_conflicting_456", order_id: webhookOrder.providerOrderId } } }
+        });
+        const conflicting = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            ...webhookHeaders,
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(conflictingBody).digest("hex")
+          },
+          payload: conflictingBody
+        });
+        assert.equal(conflicting.statusCode, 409);
+
+        const lateFailureBody = JSON.stringify({
+          event: "payment.failed",
+          payload: {
+            payment: {
+              entity: {
+                id: "pay_webhook_integration_123",
+                order_id: webhookOrder.providerOrderId,
+                error_description: "Late failure delivery"
+              }
+            }
+          }
+        });
+        const lateFailure = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(lateFailureBody).digest("hex"),
+            "x-razorpay-event-id": "evt_route_failure_0002"
+          },
+          payload: lateFailureBody
+        });
+        assert.equal(lateFailure.statusCode, 200);
+        const webhookOrderState = await withUserTransaction(appPool, finA.id, async client => {
+          const row = await client.query<{ status: string; provider_payment_id: string | null }>(
+            "SELECT status, provider_payment_id FROM payment_orders WHERE provider_order_id = $1",
+            [webhookOrder.providerOrderId]
+          );
+          return row.rows[0];
+        });
+        assert.equal(webhookOrderState.status, "pending_verification");
+        assert.equal(webhookOrderState.provider_payment_id, "pay_webhook_integration_123");
+      } finally {
+        if (previousWebhookSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        else process.env.RAZORPAY_WEBHOOK_SECRET = previousWebhookSecret;
+      }
 
       // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
