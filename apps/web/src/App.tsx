@@ -462,6 +462,7 @@ export default function App() {
                   {view === "settings" && (
                     <SettingsAppearanceView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
                   )}
+                  {view === "billing" && <SubscriptionBillingView user={user} onNavigate={navigateTo} />}
                   {view === "owner-admin" && (
                     <MasterOwnerAdminView
                       user={user}
