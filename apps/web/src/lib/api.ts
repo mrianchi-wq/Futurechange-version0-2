@@ -13,7 +13,8 @@ export type AppView =
   | "workspaces"
   | "activity"
   | "settings"
-  | "owner-admin";
+  | "owner-admin"
+  | "billing";
 
 export type ApiSessionUser = {
   id: string;
