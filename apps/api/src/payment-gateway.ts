@@ -96,6 +96,9 @@ function resolveGatewaySigningSecret(): {
   if (allRazorpayCredentials && !razorpayKeyId?.startsWith("rzp_test_")) {
     throw new Error("Sandbox mode accepts only Razorpay test key IDs (rzp_test_...). Use live mode with an rzp_live_ key for production.");
   }
+  if (allRazorpayCredentials && process.env.NODE_ENV === "production") {
+    throw new Error("Razorpay test credentials are not permitted in production.");
+  }
 
   if (sandboxSecret && sandboxSecret.length >= 16) {
     return {
@@ -169,7 +172,7 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       const { mode, razorpayApiMode } = resolveGatewaySigningSecret();
       if (razorpayApiMode) {
         if (provider !== "razorpay_sandbox") {
-          throw new Error("Only the Razorpay provider adapter is available in live mode.");
+          throw new Error("Only Razorpay is available when the Razorpay provider adapter is configured.");
         }
         if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
           throw new Error("Razorpay order amount must be a positive integer in paise.");
@@ -188,8 +191,8 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
         }
         return {
           providerOrderId: result.id,
-          gatewayMode: "live",
-          liveProviderConfigured: true,
+          gatewayMode: mode,
+          liveProviderConfigured: mode === "live",
           checkoutKeyId: process.env.RAZORPAY_KEY_ID?.trim(),
           checkoutInstructions: "Complete checkout using the Razorpay order ID. FutureChange activates access only after provider-side payment verification."
         };
