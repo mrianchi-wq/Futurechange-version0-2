@@ -41,6 +41,7 @@ type OwnerFinanceOverview = {
   gateway_mode: "sandbox" | "live";
   live_provider_configured: boolean;
   bank_verification_configured: boolean;
+  payout_provider_configured: boolean;
   metrics: {
     total_verified_payments_paise: number;
     total_verified_payments_count: number;
@@ -1852,6 +1853,9 @@ export default function MasterOwnerAdminView({
                 </span>
                 <span className={financeOverview.bank_verification_configured ? "status-label status-active" : "status-label status-paused"}>
                   {financeOverview.bank_verification_configured ? "Bank verification configured" : "Real bank verification unavailable"}
+                </span>
+                <span className={financeOverview.payout_provider_configured ? "status-label status-active" : "status-label status-paused"}>
+                  {financeOverview.payout_provider_configured ? "Payout provider configured" : "Automated payouts unavailable · settlement disabled"}
                 </span>
                 <span className={financeOverview.metrics.ledger_balanced ? "status-label status-active" : "status-label status-paused"}>
                   {financeOverview.metrics.ledger_balanced ? "Ledger balanced" : "Ledger imbalance — investigate"}
