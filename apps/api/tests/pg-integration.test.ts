@@ -1227,22 +1227,34 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         else process.env.RAZORPAY_WEBHOOK_SECRET = previousGatewayEnv.webhookSecret;
       }
 
+      // Seed a provider payout event for Finance User A; User B must not read it through RLS.
+      await withUserTransaction(appPool, finA.id, async client => {
+        await client.query(
+          `INSERT INTO financial_provider_webhook_events
+             (user_id, provider, provider_event_id, payload_sha256, event_type, payload)
+           VALUES ($1, 'razorpayx', 'evt_finance_a_payout_0001', $2, 'payout.queued', $3::jsonb)`,
+          [finA.id, "a".repeat(64), JSON.stringify({ payout_id: "pout_finance_a_0001", status: "queued" })]
+        );
+      });
+
       // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
         const [banks, orders, entries, webhookEvents] = await Promise.all([
           client.query("SELECT id FROM user_bank_accounts"),
           client.query("SELECT id FROM payment_orders"),
           client.query("SELECT id FROM financial_ledger_entries"),
-          client.query("SELECT id FROM payment_webhook_events")
+          client.query("SELECT id FROM payment_webhook_events"),
+          client.query("SELECT id FROM financial_provider_webhook_events")
         ]);
         return {
           banks: banks.rowCount ?? 0,
           orders: orders.rowCount ?? 0,
           entries: entries.rowCount ?? 0,
-          webhookEvents: webhookEvents.rowCount ?? 0
+          webhookEvents: webhookEvents.rowCount ?? 0,
+          providerWebhookEvents: (await client.query("SELECT id FROM financial_provider_webhook_events")).rowCount ?? 0
         };
       });
-      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0 });
+      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0, providerWebhookEvents: 0 });
 
       // Ordinary user denied /owner/finance/overview; Master Owner granted billing operator oversight
       const userOwnerDenied = await app.inject({
