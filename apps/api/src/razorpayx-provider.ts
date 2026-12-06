@@ -146,9 +146,10 @@ export async function createRazorpayXFundAccount(input: RazorpayXFundAccountInpu
   return requireId(result.id, "fund account ID");
 }
 
-export async function createRazorpayXValidation(fundAccountId: string, referenceId: string): Promise<RazorpayXValidationResult> {
+export async function createRazorpayXBankValidation(fundAccountId: string, referenceId: string): Promise<RazorpayXValidationResult> {
   const config = readConfig();
   if (!config) throw new Error("RazorpayX API is not configured.");
+  if (!config.validationEnabled) throw new Error("RazorpayX live account validation has not been explicitly enabled.");
   const result = await request<{
     id?: string;
     status?: string;
