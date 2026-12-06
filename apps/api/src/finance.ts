@@ -716,7 +716,7 @@ export async function registerFinanceRoutes(
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-      if (gateway.getGatewayMode() !== "sandbox" || process.env.NODE_ENV === "production") {
+      if (!gateway.isSandboxSimulationEnabled()) {
         return reply.code(403).send({ error: "Sandbox payment simulation is unavailable in live/production mode." });
       }
 
