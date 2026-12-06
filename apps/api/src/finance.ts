@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type {
@@ -2306,6 +2306,20 @@ export async function registerFinanceRoutes(
         return reply.code(400).send({ error: "Unsupported or incomplete Razorpay webhook event." });
       }
 
+      const rawPayload = (request as typeof request & { rawBody?: Buffer }).rawBody;
+      if (!rawPayload?.length) {
+        return reply.code(400).send({ error: "Original webhook payload is unavailable; refusing non-idempotent processing." });
+      }
+      const payloadSha256 = createHash("sha256").update(rawPayload).digest("hex");
+      const eventHeader = request.headers["x-razorpay-event-id"];
+      const suppliedEventId = typeof eventHeader === "string" ? eventHeader.trim() : "";
+      if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 || /[\\u0000-\\u001f\\u007f]/.test(suppliedEventId))) {
+        return reply.code(400).send({ error: "Invalid Razorpay event ID header." });
+      }
+      // Razorpay's delivery ID is the primary idempotency key. The exact signed
+      // payload hash is a deterministic fallback for older webhook configurations.
+      const providerEventId = suppliedEventId || `sha256:${payloadSha256}`;
+
       const ownerLookup = await pool.query<{ owner_id: string | null }>(
         "SELECT public.lookup_payment_order_owner($1) AS owner_id",
         [providerOrderId]
@@ -2313,7 +2327,41 @@ export async function registerFinanceRoutes(
       const orderOwnerId = ownerLookup.rows[0]?.owner_id;
       if (!orderOwnerId) return reply.code(404).send({ error: "Payment order not found." });
 
-      await withUserTransaction(pool, orderOwnerId, async client => {
+      const outcome = await withUserTransaction(pool, orderOwnerId, async client => {
+        const accepted = await client.query<{ id: string; payload_sha256: string }>(
+          `INSERT INTO payment_webhook_events
+             (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, $5)
+           ON CONFLICT (provider, provider_event_id) DO NOTHING
+           RETURNING id, payload_sha256`,
+          [orderOwnerId, providerEventId, payloadSha256, providerOrderId, event]
+        );
+
+        if (!accepted.rows[0]) {
+          const prior = await client.query<{ id: string; payload_sha256: string; user_id: string; provider_order_id: string; event_type: string }>(
+            `SELECT id, payload_sha256, user_id, provider_order_id, event_type
+               FROM payment_webhook_events
+              WHERE provider = 'razorpay' AND provider_event_id = $1
+              LIMIT 1`,
+            [providerEventId]
+          );
+          const existing = prior.rows[0];
+          if (!existing || existing.user_id !== orderOwnerId || existing.provider_order_id !== providerOrderId ||
+              existing.event_type !== event || existing.payload_sha256 !== payloadSha256) {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: "high",
+              alertType: "payment_webhook_event_collision",
+              referenceType: "payment_order",
+              referenceId: providerOrderId,
+              summary: "A previously received provider webhook event ID was reused with different payment data.",
+              details: { providerEventId, providerOrderId, event }
+            });
+            return { duplicate: false, conflict: true };
+          }
+          return { duplicate: true, conflict: false };
+        }
+
         if (event === "payment.failed") {
           await client.query(
             `UPDATE payment_orders
@@ -2324,27 +2372,61 @@ export async function registerFinanceRoutes(
           await client.query(
             `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
              VALUES ($1, 'finance.webhook.payment_failed', 'payment_order', 'failure', $2::jsonb)`,
-            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId })]
+            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId, providerEventId })]
           );
-          return;
+        } else {
+          const order = await client.query<{ status: string; provider_payment_id: string | null }>(
+            `SELECT status, provider_payment_id FROM payment_orders
+              WHERE provider_order_id = $1 FOR UPDATE`,
+            [providerOrderId]
+          );
+          const current = order.rows[0];
+          if (!current) return { duplicate: false, conflict: true };
+          if (current.status === "verified" && current.provider_payment_id && current.provider_payment_id !== providerPaymentId) {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: "critical",
+              alertType: "verified_payment_webhook_mismatch",
+              referenceType: "payment_order",
+              referenceId: providerOrderId,
+              summary: "A captured webhook referenced a different payment ID than the already verified order.",
+              details: { providerOrderId, existingPaymentId: current.provider_payment_id, incomingPaymentId: providerPaymentId }
+            });
+            return { duplicate: false, conflict: true };
+          }
+          if (current.status !== "verified") {
+            await client.query(
+              `UPDATE payment_orders
+                  SET status = 'pending_verification',
+                      provider_payment_id = $2,
+                      failure_reason = NULL,
+                      updated_at = now()
+                WHERE provider_order_id = $1
+                  AND (provider_payment_id IS NULL OR provider_payment_id = $2)`,
+              [providerOrderId, providerPaymentId]
+            );
+          }
+          await client.query(
+            `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
+             VALUES ($1, 'finance.webhook.payment_captured_pending_verification', 'payment_order', 'success', $2::jsonb)`,
+            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId, providerEventId })]
+          );
         }
 
         await client.query(
-          `UPDATE payment_orders
-              SET status = CASE WHEN status = 'created' THEN 'pending_verification' ELSE status END,
-                  provider_payment_id = coalesce(provider_payment_id, $2),
-                  updated_at = now()
-            WHERE provider_order_id = $1 AND status IN ('created', 'pending_verification')`,
-          [providerOrderId, providerPaymentId]
+          `UPDATE payment_webhook_events SET processing_status = 'processed', processed_at = now() WHERE id = $1`,
+          [accepted.rows[0].id]
         );
-        await client.query(
-          `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
-           VALUES ($1, 'finance.webhook.payment_captured_pending_verification', 'payment_order', 'success', $2::jsonb)`,
-          [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId })]
-        );
+        return { duplicate: false, conflict: false };
       });
 
-      return reply.send({ accepted: true, verification: "pending_provider_api_confirmation" });
+      if (outcome.conflict) {
+        return reply.code(409).send({ error: "Webhook event conflicts with previously recorded payment data; flagged for review." });
+      }
+      if (outcome.duplicate) {
+        return reply.send({ accepted: true, duplicate: true, verification: "already_recorded" });
+      }
+      return reply.send({ accepted: true, duplicate: false, verification: "pending_provider_api_confirmation" });
     }
   );
 }
