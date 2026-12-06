@@ -211,6 +211,53 @@ test("live Razorpay webhook verification uses the separate webhook secret", asyn
   });
 });
 
+test("Razorpay test credentials use the provider API while remaining sandbox-labeled", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "sandbox",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-test-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-test-webhook-secret"
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    let call = 0;
+    globalThis.fetch = (async () => {
+      call += 1;
+      return new Response(JSON.stringify(call === 1
+        ? { id: "order_test_123", amount: 10000, currency: "INR", status: "created" }
+        : { id: "pay_test_123", order_id: "order_test_123", amount: 10000, currency: "INR", status: "captured", captured: true }
+      ), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const gateway = createPaymentGatewayProvider();
+      assert.equal(gateway.getGatewayMode(), "sandbox");
+      assert.equal(gateway.isLiveProviderConfigured(), false);
+      assert.equal(gateway.isSandboxSimulationEnabled(), false);
+      const order = await gateway.createOrder({
+        internalOrderId: "12345678-1234-1234-1234-123456789012",
+        provider: "razorpay_sandbox",
+        paymentMethod: "gateway_checkout",
+        amountPaise: 10000
+      });
+      assert.equal(order.gatewayMode, "sandbox");
+      assert.equal(order.liveProviderConfigured, false);
+      const signature = createHmac("sha256", "razorpay-test-secret")
+        .update("order_test_123|pay_test_123")
+        .digest("hex");
+      const verified = await gateway.verifyPaymentSignature({
+        provider: "razorpay_sandbox",
+        providerOrderId: "order_test_123",
+        providerPaymentId: "pay_test_123",
+        signature,
+        amountPaise: 10000
+      });
+      assert.deepEqual(verified, { valid: true });
+      assert.equal(call, 2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 test("sandbox order and sandbox proof verification continue to work", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "sandbox",
@@ -226,6 +273,7 @@ test("sandbox order and sandbox proof verification continue to work", async () =
     });
     assert.equal(order.gatewayMode, "sandbox");
     assert.equal(order.liveProviderConfigured, false);
+    assert.equal(gateway.isSandboxSimulationEnabled(), true);
     assert.match(order.providerOrderId, /^order_sbx_/);
 
     const proof = gateway.generateSandboxPaymentProof({
