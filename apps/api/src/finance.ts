@@ -253,7 +253,8 @@ export async function registerFinanceRoutes(
         plans: result.rows,
         gateway_mode: gateway.getGatewayMode(),
         live_provider_configured: gateway.isLiveProviderConfigured(),
-        bank_verification_configured: gateway.isBankVerificationConfigured()
+        bank_verification_configured: gateway.isBankVerificationConfigured(),
+        sandbox_simulation_enabled: gateway.isSandboxSimulationEnabled()
       });
     }
   );
@@ -577,6 +578,7 @@ export async function registerFinanceRoutes(
                 providerOrderId: existing.rows[0].provider_order_id,
                 gatewayMode: existing.rows[0].gateway_mode,
                 liveProviderConfigured: gateway.isLiveProviderConfigured(),
+                ...(process.env.RAZORPAY_KEY_ID?.trim() ? { checkoutKeyId: process.env.RAZORPAY_KEY_ID.trim() } : {}),
                 checkoutInstructions: `Existing order ${existing.rows[0].provider_order_id} (${existing.rows[0].gateway_mode} mode).`
               },
               idempotentReplay: true
