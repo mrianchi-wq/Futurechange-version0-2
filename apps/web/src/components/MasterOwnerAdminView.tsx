@@ -70,6 +70,17 @@ type OwnerFinanceOverview = {
   }>;
 };
 
+type OwnerBusinessAccounts = {
+  bank_accounts: Array<{
+    id: string; account_holder_name: string; ifsc_code: string; bank_name: string;
+    masked_account_number: string; verification_status: string; is_primary: boolean;
+  }>;
+  upi_accounts: Array<{
+    id: string; upi_id: string; account_holder_name: string;
+    verification_status: string; is_primary: boolean;
+  }>;
+};
+
 type OwnerIdentityState = {
   identity: {
     email: string;
@@ -223,6 +234,13 @@ export default function MasterOwnerAdminView({
   const [financeOverview, setFinanceOverview] = useState<OwnerFinanceOverview | null>(null);
   const [financeLoading, setFinanceLoading] = useState(false);
   const [financeError, setFinanceError] = useState<string | null>(null);
+  const [businessAccounts, setBusinessAccounts] = useState<OwnerBusinessAccounts | null>(null);
+  const [businessAccountsLoading, setBusinessAccountsLoading] = useState(false);
+  const [businessAccountHolder, setBusinessAccountHolder] = useState("");
+  const [businessAccountNumber, setBusinessAccountNumber] = useState("");
+  const [businessIfsc, setBusinessIfsc] = useState("");
+  const [businessUpi, setBusinessUpi] = useState("");
+  const [businessAccountType, setBusinessAccountType] = useState<"bank" | "upi">("bank");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1178,6 +1196,63 @@ export default function MasterOwnerAdminView({
     }
   }
 
+  async function handleLoadBusinessAccounts() {
+    setBusinessAccountsLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest<OwnerBusinessAccounts>("/finance/dashboard");
+      if (!res.ok || !res.data) {
+        setError(res.error ?? "Could not load the Master Owner business payout details.");
+        return;
+      }
+      setBusinessAccounts({
+        bank_accounts: res.data.bank_accounts ?? [],
+        upi_accounts: res.data.upi_accounts ?? []
+      });
+    } finally {
+      setBusinessAccountsLoading(false);
+    }
+  }
+
+  async function handleSaveBusinessAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await authorizeOwnerSecurityAction();
+      const res = businessAccountType === "bank"
+        ? await apiRequest("/finance/bank-accounts", {
+            body: {
+              accountHolderName: businessAccountHolder,
+              accountNumber: businessAccountNumber,
+              ifscCode: businessIfsc,
+              isPrimary: true
+            }
+          })
+        : await apiRequest("/finance/upi-accounts", {
+            body: {
+              accountHolderName: businessAccountHolder,
+              upiId: businessUpi,
+              isPrimary: true
+            }
+          });
+      if (!res.ok) {
+        setError(res.error ?? "Business payout details could not be saved.");
+        return;
+      }
+      setBusinessAccountNumber("");
+      setBusinessUpi("");
+      setBusinessIfsc("");
+      setNotice("Business payout details saved. Provider ownership verification and live payout connection are still separate steps.");
+      await handleLoadBusinessAccounts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Business payout details could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleLoadAudit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -1887,6 +1962,87 @@ export default function MasterOwnerAdminView({
               <p className="muted-text top-gap">A pending payment is not counted as a paid subscription. Live payments remain disabled until provider credentials, webhook configuration, real test-account checks, and release approval are completed.</p>
             </>
           )}
+        </section>
+      )}
+
+      {pinCreated && user.role === "master_owner" && (
+        <section className="panel-card" id="business-bank-upi-connection">
+          <div className="section-title-row">
+            <div>
+              <p className="kicker-gold">Master Owner · Finance Settings</p>
+              <h2>Business Bank &amp; UPI Connection</h2>
+              <p className="muted-text">Add the business bank account or business UPI ID that FutureChange should use as its payout destination. Account numbers are encrypted by the backend; only masked details are shown here.</p>
+            </div>
+            <button type="button" className="btn-secondary-sm" onClick={handleLoadBusinessAccounts} disabled={businessAccountsLoading}>
+              {businessAccountsLoading ? "Loading…" : "Load Saved Accounts"}
+            </button>
+          </div>
+          <div className="alert-info top-gap">
+            <strong>Connection status matters:</strong> Saving bank/UPI details does not itself connect your bank to a payout API. Automatic transfers require an approved bank/provider API, verified business ownership, server credentials and provider activation. No live transfers are enabled by this form.
+          </div>
+          <form className="form-stack top-gap" onSubmit={handleSaveBusinessAccount}>
+            <div className="field-group">
+              <label htmlFor="mo-business-account-type">Business payout destination</label>
+              <select id="mo-business-account-type" value={businessAccountType} onChange={e => setBusinessAccountType(e.target.value as "bank" | "upi")}>
+                <option value="bank">Business bank account</option>
+                <option value="upi">Business UPI ID</option>
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="mo-business-holder">Account / business holder name</label>
+              <input id="mo-business-holder" value={businessAccountHolder} onChange={e => setBusinessAccountHolder(e.target.value)} minLength={2} maxLength={120} required />
+            </div>
+            {businessAccountType === "bank" ? (
+              <div className="grid-2">
+                <div className="field-group">
+                  <label htmlFor="mo-business-account-number">Bank account number</label>
+                  <input id="mo-business-account-number" type="password" inputMode="numeric" autoComplete="off" value={businessAccountNumber} onChange={e => setBusinessAccountNumber(e.target.value)} minLength={9} maxLength={24} required />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="mo-business-ifsc">IFSC code</label>
+                  <input id="mo-business-ifsc" value={businessIfsc} onChange={e => setBusinessIfsc(e.target.value.toUpperCase())} minLength={11} maxLength={11} required />
+                </div>
+              </div>
+            ) : (
+              <div className="field-group">
+                <label htmlFor="mo-business-upi">Business UPI ID</label>
+                <input id="mo-business-upi" value={businessUpi} onChange={e => setBusinessUpi(e.target.value)} placeholder="business@bank" minLength={5} maxLength={120} required />
+              </div>
+            )}
+            <button type="submit" className="btn-primary-gold" disabled={busy || !businessAccountHolder.trim() || (businessAccountType === "bank" ? !businessAccountNumber || !businessIfsc : !businessUpi)}>
+              {busy ? "Saving…" : "Save Business Payout Details"}
+            </button>
+          </form>
+          {businessAccounts && (
+            <div className="top-gap">
+              <h3>Saved business payout destinations</h3>
+              {businessAccounts.bank_accounts.length === 0 && businessAccounts.upi_accounts.length === 0 ? (
+                <p className="muted-text">No business payout details have been saved yet.</p>
+              ) : (
+                <div className="list-stack">
+                  {businessAccounts.bank_accounts.map(account => (
+                    <div className="list-row" key={account.id}>
+                      <div>
+                        <strong>{account.bank_name} · {account.masked_account_number}</strong>
+                        <div className="meta-inline"><span>{account.account_holder_name}</span><span>{account.ifsc_code}</span><span>{account.is_primary ? "Primary" : "Secondary"}</span></div>
+                      </div>
+                      <span className={`status-label ${account.verification_status === "verified" ? "status-active" : "status-paused"}`}>{account.verification_status}</span>
+                    </div>
+                  ))}
+                  {businessAccounts.upi_accounts.map(account => (
+                    <div className="list-row" key={account.id}>
+                      <div>
+                        <strong>{account.upi_id}</strong>
+                        <div className="meta-inline"><span>{account.account_holder_name}</span><span>{account.is_primary ? "Primary" : "Secondary"}</span></div>
+                      </div>
+                      <span className={`status-label ${account.verification_status === "verified" ? "status-active" : "status-paused"}`}>{account.verification_status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <p className="muted-text top-gap">For an actual automatic payout connection, the business account must also be onboarded and approved by the chosen bank or payout provider. Provider API keys must be provisioned as server-side secrets—not typed into this browser form.</p>
         </section>
       )}
 
