@@ -6,10 +6,12 @@ on:
       - main
       - stage-2-security-foundation
       - work/**
+      - feature/**
   pull_request:
     branches:
       - main
       - stage-2-security-foundation
+      - work/**
   workflow_dispatch:
 
 permissions:
