@@ -47,6 +47,7 @@ type OwnerFinanceOverview = {
     subscription_revenue_paise: number;
     failed_transactions_count: number;
     pending_transactions_count: number;
+    active_paid_subscribers_count: number;
     verified_subscription_payments_count: number;
     pending_subscription_payments_count: number;
     open_fraud_alerts_count: number;
@@ -1816,6 +1817,10 @@ export default function MasterOwnerAdminView({
           ) : (
             <>
               <div className="grid-2 top-gap">
+                <div className="list-row-vertical">
+                  <strong>Currently active paid subscribers</strong>
+                  <span className="mono-num">{financeOverview.metrics.active_paid_subscribers_count}</span>
+                </div>
                 <div className="list-row-vertical">
                   <strong>Verified subscription payments</strong>
                   <span className="mono-num">{financeOverview.metrics.verified_subscription_payments_count}</span>
