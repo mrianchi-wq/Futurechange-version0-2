@@ -81,3 +81,36 @@ CREATE INDEX IF NOT EXISTS idx_financial_reconciliation_items_open
 INSERT INTO schema_migrations(version)
 VALUES ('017_razorpayx_payout_reconciliation')
 ON CONFLICT (version) DO NOTHING;
+
+-- Provider events and reconciliation records are platform-finance data.
+ALTER TABLE financial_provider_webhook_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE financial_provider_webhook_events FORCE ROW LEVEL SECURITY;
+ALTER TABLE financial_reconciliation_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE financial_reconciliation_runs FORCE ROW LEVEL SECURITY;
+ALTER TABLE financial_reconciliation_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE financial_reconciliation_items FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS financial_provider_webhook_events_owner_only ON financial_provider_webhook_events;
+CREATE POLICY financial_provider_webhook_events_owner_only
+  ON financial_provider_webhook_events
+  FOR ALL TO futurechange_app
+  USING (public.is_platform_billing_operator())
+  WITH CHECK (public.is_platform_billing_operator());
+
+DROP POLICY IF EXISTS financial_reconciliation_runs_owner_only ON financial_reconciliation_runs;
+CREATE POLICY financial_reconciliation_runs_owner_only
+  ON financial_reconciliation_runs
+  FOR ALL TO futurechange_app
+  USING (public.is_platform_billing_operator())
+  WITH CHECK (public.is_platform_billing_operator());
+
+DROP POLICY IF EXISTS financial_reconciliation_items_owner_only ON financial_reconciliation_items;
+CREATE POLICY financial_reconciliation_items_owner_only
+  ON financial_reconciliation_items
+  FOR ALL TO futurechange_app
+  USING (public.is_platform_billing_operator())
+  WITH CHECK (public.is_platform_billing_operator());
+
+GRANT SELECT, INSERT, UPDATE ON financial_provider_webhook_events TO futurechange_app;
+GRANT SELECT, INSERT, UPDATE ON financial_reconciliation_runs TO futurechange_app;
+GRANT SELECT, INSERT, UPDATE ON financial_reconciliation_items TO futurechange_app;
