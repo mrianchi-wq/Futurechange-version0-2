@@ -2389,6 +2389,22 @@ export async function registerFinanceRoutes(
             );
             return { duplicate: false, conflict: true };
           }
+          if (current.status === "refunded" || current.status === "reversed") {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: "critical",
+              alertType: "captured_webhook_after_payment_reversal",
+              referenceType: "payment_order",
+              referenceId: providerOrderId,
+              summary: "A captured webhook arrived for an order already marked refunded or reversed; automatic state changes were blocked.",
+              details: { providerOrderId, providerPaymentId, status: current.status }
+            });
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
+            return { duplicate: false, conflict: true };
+          }
           if (current.provider_payment_id && current.provider_payment_id !== providerPaymentId) {
             await recordFraudAlert(client, {
               userId: orderOwnerId,
