@@ -3,6 +3,7 @@ name: FutureChange security foundation
 on:
   push:
     branches:
+      - main
       - stage-2-security-foundation
   pull_request:
     branches:
