@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS payment_webhook_events (
     CHECK (processing_status IN ('received', 'processed', 'rejected')),
   received_at timestamptz NOT NULL DEFAULT now(),
   processed_at timestamptz,
-  CONSTRAINT uq_payment_webhook_provider_event UNIQUE (provider, provider_event_id)
+  CONSTRAINT uq_payment_webhook_provider_event UNIQUE (provider, provider_event_id),
+  CONSTRAINT uq_payment_webhook_provider_payload UNIQUE (provider, payload_sha256)
 );
 
 CREATE INDEX IF NOT EXISTS idx_payment_webhook_events_user_received
