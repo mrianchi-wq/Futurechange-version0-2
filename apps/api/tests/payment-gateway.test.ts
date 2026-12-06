@@ -37,7 +37,7 @@ async function withEnv(
 test("live credentials do not enable bank verification without a real bank adapter", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_key_id",
+    RAZORPAY_KEY_ID: "rzp_live_key_id",
     RAZORPAY_KEY_SECRET: "test-secret-value",
     RAZORPAY_WEBHOOK_SECRET: "webhook-secret-value",
     BANK_VERIFICATION_WEBHOOK_URL: "https://bank.example/verify",
@@ -63,7 +63,7 @@ test("live credentials do not enable bank verification without a real bank adapt
       });
       assert.equal(order.providerOrderId, "order_live_123");
       assert.equal(order.gatewayMode, "live");
-      assert.equal(order.checkoutKeyId, "rzp_test_key_id");
+      assert.equal(order.checkoutKeyId, "rzp_live_key_id");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -96,7 +96,7 @@ test("production live mode refuses Razorpay test credentials", async () => {
 test("Razorpay payment verification checks checkout HMAC and provider captured status", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_ID: "rzp_live_key",
     RAZORPAY_KEY_SECRET: "razorpay-api-secret",
     RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
   }, async () => {
@@ -135,7 +135,7 @@ test("Razorpay payment verification checks checkout HMAC and provider captured s
 test("Razorpay webhook-linked payment can be confirmed from provider API without browser signature", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_ID: "rzp_live_key",
     RAZORPAY_KEY_SECRET: "razorpay-api-secret",
     RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
   }, async () => {
@@ -165,7 +165,7 @@ test("Razorpay webhook-linked payment can be confirmed from provider API without
 test("Razorpay verification rejects a payment that is not captured", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_ID: "rzp_live_key",
     RAZORPAY_KEY_SECRET: "razorpay-api-secret",
     RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
   }, async () => {
@@ -200,7 +200,7 @@ test("Razorpay verification rejects a payment that is not captured", async () =>
 test("live Razorpay webhook verification uses the separate webhook secret", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
-    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_ID: "rzp_live_key",
     RAZORPAY_KEY_SECRET: "razorpay-api-secret",
     RAZORPAY_WEBHOOK_SECRET: "razorpay-webhook-secret"
   }, async () => {
