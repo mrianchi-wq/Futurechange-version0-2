@@ -1779,6 +1779,7 @@ export async function registerFinanceRoutes(
           gateway_mode: gateway.getGatewayMode(),
           live_provider_configured: gateway.isLiveProviderConfigured(),
           bank_verification_configured: gateway.isBankVerificationConfigured(),
+          payout_provider_configured: false,
           metrics: {
             total_verified_payments_paise: Number(paymentStats.rows[0]?.verified_paise ?? 0),
             total_verified_payments_count: Number(paymentStats.rows[0]?.verified_count ?? 0),
@@ -1841,6 +1842,11 @@ export async function registerFinanceRoutes(
       }
       const owner = await loadSession(pool, request);
       if (!owner) return reply.code(401).send({ error: "Authentication required." });
+      if (request.body.action === "settle") {
+        return reply.code(503).send({
+          error: "Payout settlement is disabled because no verified payout-provider adapter is configured. FutureChange will not mark a payout successful or invent a UTR."
+        });
+      }
 
       try {
         const updated = await withUserTransaction(pool, owner.id, async client => {
