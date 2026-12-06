@@ -84,7 +84,7 @@ Required server-only secrets/configuration:
 - `RAZORPAYX_SOURCE_ACCOUNT_NUMBER` (RazorpayX Customer Identifier or supported current-account source number, as specified for the merchant's activated product)
 - `RAZORPAYX_WEBHOOK_SECRET`
 - `RAZORPAYX_LIVE_PAYOUTS_ENABLED=true` (explicit owner-controlled activation gate)
-- `RAZORPAYX_LIVE_VALIDATION_ENABLED=true` (explicit owner-controlled activation gate)
+- `RAZORPAYX_LIVE_VALIDATION_ENABLED=true` (explicit owner-controlled activation gate)\n- `RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT=razorpayx_lite` (required for the legacy Lite validation endpoint only; this is not an eligible assumption for a new merchant)
 
 These values must be stored only in the production secret manager. Never put them in browser/Vite variables, commit them, or send them in chat. The adapter remains unavailable when any required credential is missing, and outbound live payouts/validations remain disabled unless their separate activation flag is explicitly enabled.
 
