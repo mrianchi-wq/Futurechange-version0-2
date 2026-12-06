@@ -1696,7 +1696,8 @@ export async function registerFinanceRoutes(
                count(*) FILTER (WHERE status = 'failed')::text AS failed_count,
                count(*) FILTER (WHERE status IN ('created','pending_verification'))::text AS pending_count,
                count(*) FILTER (WHERE status = 'verified' AND order_kind = 'subscription')::text AS verified_subscription_count,
-               count(*) FILTER (WHERE status IN ('created','pending_verification') AND order_kind = 'subscription')::text AS pending_subscription_count
+               count(*) FILTER (WHERE status IN ('created','pending_verification') AND order_kind = 'subscription')::text AS pending_subscription_count,
+               (SELECT count(DISTINCT user_id) FROM user_subscriptions WHERE status = 'active' AND expires_at > now())::text AS active_paid_subscribers_count
              FROM payment_orders`
           ),
           client.query<{ available_paise: string; pending_paise: string }>(
@@ -1788,6 +1789,7 @@ export async function registerFinanceRoutes(
             total_refunds_paise: Number(paymentStats.rows[0]?.refunded_paise ?? 0),
             failed_transactions_count: Number(paymentStats.rows[0]?.failed_count ?? 0),
             pending_transactions_count: Number(paymentStats.rows[0]?.pending_count ?? 0),
+            active_paid_subscribers_count: Number(paymentStats.rows[0]?.active_paid_subscribers_count ?? 0),
             verified_subscription_payments_count: Number(paymentStats.rows[0]?.verified_subscription_count ?? 0),
             pending_subscription_payments_count: Number(paymentStats.rows[0]?.pending_subscription_count ?? 0),
             open_fraud_alerts_count: openFraudCount,
