@@ -68,35 +68,53 @@ function resolveGatewaySigningSecret(): {
   secret: string;
   mode: "sandbox" | "live";
   liveConfigured: boolean;
+  razorpayApiMode: "test" | "live" | null;
 } {
   const modeEnv = process.env.PAYMENT_GATEWAY_MODE?.trim().toLowerCase();
   const razorpaySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
   const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim();
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
   const sandboxSecret = process.env.PAYMENT_SANDBOX_WEBHOOK_SECRET?.trim();
-  const liveConfigured = Boolean(razorpaySecret && razorpayKeyId && webhookSecret);
+  const anyRazorpayCredential = Boolean(razorpaySecret || razorpayKeyId || webhookSecret);
+  const allRazorpayCredentials = Boolean(razorpaySecret && razorpayKeyId && webhookSecret);
 
   if (modeEnv === "live") {
-    if (!liveConfigured || !razorpaySecret || !razorpayKeyId || !webhookSecret) {
+    if (!allRazorpayCredentials || !razorpaySecret || !razorpayKeyId || !webhookSecret) {
       throw new Error(
         "PAYMENT_GATEWAY_MODE=live requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET."
       );
     }
-    if (process.env.NODE_ENV === "production" && !razorpayKeyId.startsWith("rzp_live_")) {
-      throw new Error("Production live mode requires a Razorpay live key ID (rzp_live_...). Test keys cannot process production payments.");
+    if (!razorpayKeyId.startsWith("rzp_live_")) {
+      throw new Error("PAYMENT_GATEWAY_MODE=live requires a Razorpay live key ID (rzp_live_...). Test keys cannot process production payments.");
     }
-    return { secret: razorpaySecret, mode: "live", liveConfigured: true };
+    return { secret: razorpaySecret, mode: "live", liveConfigured: true, razorpayApiMode: "live" };
+  }
+
+  if (anyRazorpayCredential && !allRazorpayCredentials) {
+    throw new Error("Razorpay test adapter requires KEY_ID, KEY_SECRET, and WEBHOOK_SECRET together.");
+  }
+  if (allRazorpayCredentials && !razorpayKeyId?.startsWith("rzp_test_")) {
+    throw new Error("Sandbox mode accepts only Razorpay test key IDs (rzp_test_...). Use live mode with an rzp_live_ key for production.");
   }
 
   if (sandboxSecret && sandboxSecret.length >= 16) {
-    return { secret: sandboxSecret, mode: "sandbox", liveConfigured };
+    return {
+      secret: sandboxSecret,
+      mode: "sandbox",
+      liveConfigured: false,
+      razorpayApiMode: allRazorpayCredentials ? "test" : null
+    };
   }
   if (process.env.NODE_ENV === "production") {
     throw new Error("PAYMENT_SANDBOX_WEBHOOK_SECRET must be configured before starting in production.");
   }
-  return { secret: EPHEMERAL_SANDBOX_SECRET, mode: "sandbox", liveConfigured };
+  return {
+    secret: EPHEMERAL_SANDBOX_SECRET,
+    mode: "sandbox",
+    liveConfigured: false,
+    razorpayApiMode: allRazorpayCredentials ? "test" : null
+  };
 }
-
 function safeHexHmacEquals(expectedHex: string, providedHex: string): boolean {
   const cleanProvided = providedHex.trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(cleanProvided)) return false;
@@ -148,8 +166,8 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       return false;
     },
     async createOrder({ internalOrderId, provider, amountPaise }) {
-      const { mode } = resolveGatewaySigningSecret();
-      if (mode === "live") {
+      const { mode, razorpayApiMode } = resolveGatewaySigningSecret();
+      if (razorpayApiMode) {
         if (provider !== "razorpay_sandbox") {
           throw new Error("Only the Razorpay provider adapter is available in live mode.");
         }
@@ -200,13 +218,14 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       if (!providerOrderId || !providerPaymentId) {
         return { valid: false, reason: "Missing gateway order ID or payment ID." };
       }
-      const { secret, mode } = resolveGatewaySigningSecret();
-      if (mode === "live") {
+      const { secret, mode, razorpayApiMode } = resolveGatewaySigningSecret();
+      if (razorpayApiMode) {
         if (provider !== "razorpay_sandbox") {
           return { valid: false, reason: "No live verification adapter exists for the selected provider." };
         }
         if (signature) {
-          const expected = createHmac("sha256", secret)
+          const razorpaySecret = process.env.RAZORPAY_KEY_SECRET?.trim() ?? "";
+          const expected = createHmac("sha256", razorpaySecret)
             .update(`${providerOrderId}|${providerPaymentId}`, "utf8")
             .digest("hex");
           if (!safeHexHmacEquals(expected, signature)) {
@@ -257,8 +276,8 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
       return { valid: true };
     },
     verifyWebhookSignature(rawPayload, providedSignature) {
-      const { secret, mode } = resolveGatewaySigningSecret();
-      const webhookSecret = mode === "live"
+      const { secret, razorpayApiMode } = resolveGatewaySigningSecret();
+      const webhookSecret = razorpayApiMode
         ? process.env.RAZORPAY_WEBHOOK_SECRET?.trim()
         : process.env.PAYMENT_SANDBOX_WEBHOOK_SECRET?.trim() || secret;
       if (!webhookSecret) return false;
