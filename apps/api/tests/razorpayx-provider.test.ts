@@ -8,7 +8,7 @@ import {
   verifyRazorpayXWebhookSignature
 } from "../src/razorpayx-provider.js";
 
-const KEYS = ["RAZORPAYX_KEY_ID","RAZORPAYX_KEY_SECRET","RAZORPAYX_SOURCE_ACCOUNT_NUMBER","RAZORPAYX_WEBHOOK_SECRET","RAZORPAYX_LIVE_PAYOUTS_ENABLED","RAZORPAYX_LIVE_VALIDATION_ENABLED"] as const;
+const KEYS = ["RAZORPAYX_KEY_ID","RAZORPAYX_KEY_SECRET","RAZORPAYX_SOURCE_ACCOUNT_NUMBER","RAZORPAYX_WEBHOOK_SECRET","RAZORPAYX_LIVE_PAYOUTS_ENABLED","RAZORPAYX_LIVE_VALIDATION_ENABLED","RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT"] as const;
 async function withRazorpayXEnv(values: Partial<Record<(typeof KEYS)[number], string>>, run: () => Promise<void>) {
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   const originalFetch = globalThis.fetch;
@@ -76,7 +76,7 @@ testCase("RazorpayX validation only returns provider-supplied beneficiary status
   await withRazorpayXEnv({
     RAZORPAYX_KEY_ID: "placeholder", RAZORPAYX_KEY_SECRET: "placeholder",
     RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder", RAZORPAYX_WEBHOOK_SECRET: "placeholder",
-    RAZORPAYX_LIVE_VALIDATION_ENABLED: "true"
+    RAZORPAYX_LIVE_VALIDATION_ENABLED: "true", RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT: "razorpayx_lite"
   }, async () => {
     let body: Record<string, unknown> = {};
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
