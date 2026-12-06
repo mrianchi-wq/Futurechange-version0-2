@@ -1,0 +1,52 @@
+name: FutureChange Neon chatbot integration test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  neon-chatbot-integration:
+    runs-on: ubuntu-latest
+    env:
+      PG_INTEGRATION_REQUIRED: "1"
+      PG_INTEGRATION_URL: ${{ secrets.NEON_TEST_DIRECT_URL }}
+      ALLOW_DESTRUCTIVE_REMOTE_TEST_DB: I_CONFIRM_DISPOSABLE_TEST_BRANCH
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate isolated Neon test secret without printing it
+        shell: bash
+        run: |
+          if [ -z "$PG_INTEGRATION_URL" ]; then
+            echo "::error::Repository secret NEON_TEST_DIRECT_URL is not configured."
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          const raw = process.env.PG_INTEGRATION_URL;
+          let url;
+          try { url = new URL(raw); } catch { throw new Error("Neon test URL is malformed."); }
+          if (!["postgres:", "postgresql:"].includes(url.protocol)) {
+            throw new Error("Neon test URL must use PostgreSQL.");
+          }
+          if (decodeURIComponent(url.pathname.replace(/^\//, "")) !== "futurechange_test") {
+            throw new Error("Refusing test run: database name must be exactly futurechange_test.");
+          }
+          if (!url.hostname.endsWith(".neon.tech")) {
+            throw new Error("Refusing test run: expected an isolated Neon endpoint.");
+          }
+          console.log("Neon test URL passed non-secret target checks.");
+          NODE
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run destructive integration suite on the isolated Neon test database
+        run: npm run test:pg --workspace @futurechange/api
