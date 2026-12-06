@@ -74,39 +74,25 @@ function mergeCookies(jar: Record<string, string>, setCookieHeader: string | str
   }
 }
 
-async function createRuntimeUserUrl(adminPool: Pool, adminUrl: string): Promise<string> {
-  const runtimePassword = randomBytes(18).toString("hex");
-  await adminPool.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'futurechange_runtime_test') THEN
-        CREATE ROLE futurechange_runtime_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT;
-      ELSE
-        ALTER ROLE futurechange_runtime_test LOGIN NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT;
-      END IF;
-
-      IF NOT EXISTS (
-        SELECT 1
-          FROM pg_roles
-         WHERE rolname = 'futurechange_runtime_test'
-           AND rolcanlogin = true
-           AND rolsuper = false
-           AND rolbypassrls = false
-           AND rolcreatedb = false
-           AND rolcreaterole = false
-      ) THEN
-        RAISE EXCEPTION 'Runtime test role futurechange_runtime_test failed restricted attribute verification.';
-      END IF;
-    END;
-    $$;
-  `);
-  await adminPool.query(`ALTER ROLE futurechange_runtime_test WITH PASSWORD '${runtimePassword}'`);
-  await adminPool.query("GRANT futurechange_app TO futurechange_runtime_test");
-
-  const parsed = new URL(adminUrl);
-  parsed.username = "futurechange_runtime_test";
-  parsed.password = runtimePassword;
-  return parsed.toString();
+function resolveRuntimeDatabaseUrl(adminUrl: string): { runtimeUrl: string; runtimeRole: string } {
+  const rawRuntimeUrl = process.env.PG_INTEGRATION_RUNTIME_URL?.trim();
+  if (!rawRuntimeUrl) {
+    throw new Error(
+      "PG_INTEGRATION_RUNTIME_URL is required for remote PostgreSQL integration tests. Configure it as a separate restricted Neon runtime role URL."
+    );
+  }
+  const admin = new URL(adminUrl);
+  const runtime = new URL(rawRuntimeUrl);
+  if (!["postgres:", "postgresql:"].includes(runtime.protocol)) {
+    throw new Error("PG_INTEGRATION_RUNTIME_URL must use PostgreSQL.");
+  }
+  if (runtime.hostname !== admin.hostname || runtime.pathname !== admin.pathname) {
+    throw new Error("The Neon runtime URL must target the same isolated test database as the admin URL.");
+  }
+  if (!runtime.username || !runtime.password || runtime.username === admin.username) {
+    throw new Error("The Neon runtime URL must use a separate login role and password.");
+  }
+  return { runtimeUrl: rawRuntimeUrl, runtimeRole: decodeURIComponent(runtime.username) };
 }
 
 async function ensureSchema(adminPool: Pool): Promise<void> {
@@ -180,7 +166,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
 
   const adminPool = new Pool(buildPoolConfig(DB_URL!, process.env));
   await ensureSchema(adminPool);
-  const runtimeUrl = await createRuntimeUserUrl(adminPool, DB_URL!);
+  const { runtimeUrl, runtimeRole } = resolveRuntimeDatabaseUrl(DB_URL!);
   const appPool = new Pool(buildPoolConfig(runtimeUrl, process.env));
 
   // Protect against accidental execution on non-disposable databases before truncating.
@@ -227,12 +213,12 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
            SELECT count(*)::text
              FROM pg_tables t
             WHERE t.schemaname = 'public'
-              AND t.tableowner IN ('futurechange_app', 'futurechange_runtime_test')
+              AND t.tableowner = current_user
          ) AS owned_tables
        FROM pg_roles
        WHERE rolname = current_user`
     );
-    assert.equal(roleCheck.rows[0]?.current_user, "futurechange_runtime_test");
+    assert.equal(roleCheck.rows[0]?.current_user, runtimeRole);
     assert.equal(roleCheck.rows[0]?.rolcanlogin, true);
     assert.equal(roleCheck.rows[0]?.rolsuper, false);
     assert.equal(roleCheck.rows[0]?.rolbypassrls, false);
