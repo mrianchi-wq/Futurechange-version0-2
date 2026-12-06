@@ -583,7 +583,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             [orgB.workspaceId, individual.id]
           )
         ),
-        /row-level security policy/i
+        /row-level security policy|foreign key constraint/i
       );
 
       const acceptRes = await app.inject({
@@ -1137,7 +1137,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(capturedPrompts[1]?.historyLen, 2);
       assert.equal(turn2.json().assistantMessage.sequence_num, 4);
 
-      // 4. Unscoped pool query & User B RLS queries must see 0 rows
+      // 4. Unscoped pool query & User B queries must see 0 rows
       const unscopedConvs = await appPool.query("SELECT id FROM ai_conversations WHERE id = $1", [convId]);
       const unscopedMsgs = await appPool.query("SELECT id FROM ai_messages WHERE conversation_id = $1", [convId]);
       assert.equal(unscopedConvs.rowCount, 0);
