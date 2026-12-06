@@ -1901,15 +1901,56 @@ export async function registerFinanceRoutes(
         return reply.code(503).send({ error: "A real Razorpay payment ID is required. Synthetic sandbox and unsupported-provider refunds are disabled." });
       }
 
+      const refundState = await withUserTransaction(pool, owner.id, async client => {
+        const locked = await client.query<{
+          status: string;
+          provider_refund_id: string | null;
+          provider_refund_status: string | null;
+          provider_refund_idempotency_key: string | null;
+          provider_refund_attempt: number;
+        }>(
+          `SELECT status, provider_refund_id, provider_refund_status,
+                  provider_refund_idempotency_key, provider_refund_attempt
+             FROM payment_orders WHERE id = $1 FOR UPDATE`,
+          [initialOrder.id]
+        );
+        const current = locked.rows[0];
+        if (!current || (current.status !== "verified" && current.status !== "refund_pending")) return null;
+
+        let idempotencyKey = current.provider_refund_idempotency_key;
+        let refundId = current.provider_refund_id;
+        if (!idempotencyKey || current.provider_refund_status === "failed") {
+          idempotencyKey = `fcr_${randomUUID().replace(/-/g, "")}`;
+          refundId = null;
+          await client.query(
+            `UPDATE payment_orders
+                SET status = 'refund_pending',
+                    provider_refund_id = NULL,
+                    provider_refund_status = 'pending',
+                    provider_refund_idempotency_key = $2,
+                    provider_refund_attempt = provider_refund_attempt + 1,
+                    provider_refund_requested_at = now(),
+                    provider_refund_updated_at = now(),
+                    updated_at = now()
+              WHERE id = $1`,
+            [initialOrder.id, idempotencyKey]
+          );
+        }
+        return { idempotencyKey, refundId };
+      });
+      if (!refundState) {
+        return reply.code(409).send({ error: "Payment changed while the refund was being prepared. Refresh the financial record and retry." });
+      }
+
       let providerRefund: ProviderRefundResult;
       try {
-        providerRefund = initialOrder.provider_refund_id
-          ? await gateway.fetchRefund(initialOrder.provider_refund_id)
+        providerRefund = refundState.refundId
+          ? await gateway.fetchRefund(refundState.refundId)
           : await gateway.refundPayment({
               provider: initialOrder.provider,
               providerPaymentId: initialOrder.provider_payment_id,
               amountPaise: Number(initialOrder.amount_paise),
-              idempotencyKey: `fcr_${initialOrder.id.replace(/-/g, "")}`
+              idempotencyKey: refundState.idempotencyKey
             });
       } catch (error) {
         request.log.error({ err: error, paymentOrderId: initialOrder.id }, "Razorpay refund request or lookup failed");
