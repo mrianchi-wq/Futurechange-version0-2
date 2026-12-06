@@ -30,6 +30,7 @@ export interface PaymentVerificationResult {
 export interface PaymentGatewayProvider {
   getGatewayMode(): "sandbox" | "live";
   isLiveProviderConfigured(): boolean;
+  isSandboxSimulationEnabled(): boolean;
   isBankVerificationConfigured(): boolean;
   createOrder(params: {
     internalOrderId: string;
@@ -160,6 +161,14 @@ export function createPaymentGatewayProvider(): PaymentGatewayProvider {
     isLiveProviderConfigured() {
       try {
         return resolveGatewaySigningSecret().mode === "live";
+      } catch {
+        return false;
+      }
+    },
+    isSandboxSimulationEnabled() {
+      try {
+        const settings = resolveGatewaySigningSecret();
+        return settings.mode === "sandbox" && settings.razorpayApiMode === null && process.env.NODE_ENV !== "production";
       } catch {
         return false;
       }
