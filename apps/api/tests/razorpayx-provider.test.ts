@@ -31,6 +31,26 @@ testCase("RazorpayX stays disabled until all server credentials are present", as
   });
 });
 
+testCase("RazorpayX refuses payout requests unless the separate live payout gate is enabled", async () => {
+  await withRazorpayXEnv({
+    RAZORPAYX_KEY_ID: "placeholder",
+    RAZORPAYX_KEY_SECRET: "placeholder",
+    RAZORPAYX_SOURCE_ACCOUNT_NUMBER: "source-placeholder",
+    RAZORPAYX_WEBHOOK_SECRET: "placeholder"
+  }, async () => {
+    let networkCalled = false;
+    globalThis.fetch = (async () => {
+      networkCalled = true;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    await assert.rejects(createRazorpayXPayout({
+      fundAccountId: "fa_123456789", amountPaise: 12500, mode: "UPI",
+      referenceId: "FC-WITHDRAWAL-123", idempotencyKey: "fcw_123456789"
+    }), /not been explicitly enabled/);
+    assert.equal(networkCalled, false);
+  });
+});
+
 testCase("RazorpayX creates a payout with provider idempotency and validates its response", async () => {
   await withRazorpayXEnv({
     RAZORPAYX_KEY_ID: "placeholder",
