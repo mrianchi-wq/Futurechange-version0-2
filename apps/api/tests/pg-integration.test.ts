@@ -1239,7 +1239,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
 
       // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
-        const [banks, orders, entries, webhookEvents] = await Promise.all([
+        const [banks, orders, entries, webhookEvents, providerWebhookEvents] = await Promise.all([
           client.query("SELECT id FROM user_bank_accounts"),
           client.query("SELECT id FROM payment_orders"),
           client.query("SELECT id FROM financial_ledger_entries"),
@@ -1251,7 +1251,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
           orders: orders.rowCount ?? 0,
           entries: entries.rowCount ?? 0,
           webhookEvents: webhookEvents.rowCount ?? 0,
-          providerWebhookEvents: (await client.query("SELECT id FROM financial_provider_webhook_events")).rowCount ?? 0
+          providerWebhookEvents: providerWebhookEvents.rowCount ?? 0
         };
       });
       assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0, providerWebhookEvents: 0 });
