@@ -45,7 +45,7 @@ const MIGRATIONS = [
   "013_financial_system.sql",
   "014_ai_chatbot.sql",
   "015_payment_webhook_idempotency.sql",
-  "016_financial_provider_refunds.sql"
+  "016_financial_provider_refunds.sql",\n  "017_razorpayx_payout_reconciliation.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -117,7 +117,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '017_razorpayx_payout_reconciliation' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
