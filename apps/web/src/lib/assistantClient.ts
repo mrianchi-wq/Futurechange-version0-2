@@ -1,4 +1,4 @@
-import type { ApiSessionUser, AppView } from "./api";
+import { apiRequest, type ApiSessionUser, type AppView } from "./api";
 
 export type AssistantPromptRequest = {
   prompt: string;
@@ -28,11 +28,7 @@ const VIEW_SUGGESTION_MAP: Partial<Record<AppView, { view: AppView; label: strin
   settings: { view: "settings", label: "Appearance Settings" }
 };
 
-/**
- * Clean integration boundary for the future Stage 4/10 FutureChange AI Assistant backend.
- * Currently, no conversational AI orchestration route is implemented in apps/api/src.
- * Never fabricates AI answers, executes unauthenticated cross-tenant queries, or fakes actions.
- */
+/** Sends only the user's explicit prompt to the authenticated server-side AI route. */
 export async function submitAssistantPrompt(
   input: AssistantPromptRequest
 ): Promise<AssistantResponseResult> {
@@ -41,13 +37,12 @@ export async function submitAssistantPrompt(
       connected: false,
       status: "unavailable",
       headline: "Authentication Required",
-      message:
-        "Sign in first so FutureChange AI can enforce personal, agency, or business workspace boundaries before processing any request."
+      message: "Sign in first to use FutureChange AI."
     };
   }
 
   const suggestion = VIEW_SUGGESTION_MAP[input.currentView] ?? {
-    view: "ai-assistant",
+    view: "ai-assistant" as AppView,
     label: "Open AI Career Assistant Details"
   };
 
@@ -55,19 +50,32 @@ export async function submitAssistantPrompt(
     return {
       connected: false,
       status: "unavailable",
-      headline: "AI Assistant Backend Not Connected (Preview Offline)",
-      message:
-        "The Fastify API server and Stage 4/10 AI orchestration service are not connected in this environment. No prompt was transmitted or fabricated.",
+      headline: "FutureChange API Offline",
+      message: "The FutureChange API is not reachable. Please try again when it is online.",
       suggestedView: suggestion.view,
       suggestedLabel: suggestion.label
     };
   }
 
+  const result = await apiRequest<{ answer?: string; provider?: string; model?: string }>(
+    "/ai/chat",
+    { method: "POST", body: { prompt: input.prompt } }
+  );
+
+  if (result.ok && result.data?.answer) {
+    return {
+      connected: true,
+      status: "ok",
+      headline: result.data.provider ? `${result.data.provider} is responding` : "FutureChange AI",
+      message: result.data.answer
+    };
+  }
+
   return {
     connected: false,
-    status: "unavailable",
-    headline: "AI Assistant Orchestration Service Pending (Stage 4/10)",
-    message: `Your message regarding "${input.viewLabel}" was not sent to an external model or executed as an action. Real FutureChange AI responses will activate once the server-side conversational AI endpoint and role-scoped retrieval guardrails are connected.`,
+    status: result.status === 503 || result.networkError ? "unavailable" : "error",
+    headline: result.status === 503 ? "AI Provider Not Configured" : "AI Request Failed",
+    message: result.error ?? "FutureChange could not get an answer from the AI provider.",
     suggestedView: suggestion.view,
     suggestedLabel: suggestion.label
   };
