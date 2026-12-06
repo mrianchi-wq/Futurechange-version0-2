@@ -2366,7 +2366,8 @@ export async function registerFinanceRoutes(
           await client.query(
             `UPDATE payment_orders
                 SET status = 'failed', failure_reason = $2, updated_at = now()
-              WHERE provider_order_id = $1 AND status IN ('created', 'pending_verification')`,
+              WHERE provider_order_id = $1
+                AND (status = 'created' OR (status = 'pending_verification' AND provider_payment_id IS NULL))`,
             [providerOrderId, payment?.error_description?.slice(0, 240) || "Razorpay reported payment failure."]
           );
           await client.query(
