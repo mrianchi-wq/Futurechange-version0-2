@@ -36,6 +36,7 @@ export interface RazorpayXValidationResult {
   id: string;
   status: "created" | "completed" | "failed";
   fundAccountId?: string;
+  contactId?: string;
   accountStatus?: "active" | "invalid" | null;
   registeredName?: string | null;
   nameMatchScore?: number | null;
@@ -177,6 +178,7 @@ export async function createRazorpayXBankValidation(fundAccountId: string, refer
     id: requireId(result.id, "validation ID"),
     status,
     fundAccountId: result.fund_account?.id,
+    contactId: result.fund_account?.contact_id ?? result.fund_account?.contact?.id,
     accountStatus: result.validation_results?.account_status === "active"
       ? "active"
       : result.validation_results?.account_status === "invalid" ? "invalid" : null,
@@ -203,7 +205,7 @@ export async function createRazorpayXUpiValidation(input: {
   const result = await request<{
     id?: string;
     status?: string;
-    fund_account?: { id?: string };
+    fund_account?: { id?: string; contact_id?: string; contact?: { id?: string } };
     validation_results?: {
       account_status?: string | null;
       registered_name?: string | null;
@@ -240,6 +242,7 @@ export async function createRazorpayXUpiValidation(input: {
     id: requireId(result.id, "validation ID"),
     status,
     fundAccountId: result.fund_account?.id,
+    contactId: result.fund_account?.contact_id ?? result.fund_account?.contact?.id,
     accountStatus: result.validation_results?.account_status === "active"
       ? "active"
       : result.validation_results?.account_status === "invalid" ? "invalid" : null,
@@ -254,7 +257,7 @@ export async function fetchRazorpayXValidation(validationId: string): Promise<Ra
   const result = await request<{
     id?: string;
     status?: string;
-    fund_account?: { id?: string };
+    fund_account?: { id?: string; contact_id?: string; contact?: { id?: string } };
     validation_results?: {
       account_status?: string | null;
       registered_name?: string | null;
@@ -273,6 +276,7 @@ export async function fetchRazorpayXValidation(validationId: string): Promise<Ra
     id: requireId(result.id, "validation ID"),
     status,
     fundAccountId: result.fund_account?.id,
+    contactId: result.fund_account?.contact_id ?? result.fund_account?.contact?.id,
     accountStatus: result.validation_results?.account_status === "active"
       ? "active"
       : result.validation_results?.account_status === "invalid" ? "invalid" : null,
