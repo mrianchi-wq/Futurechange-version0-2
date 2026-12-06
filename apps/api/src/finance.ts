@@ -23,7 +23,7 @@ import {
   normalizeUpiId,
   resolveIndianBankFromIfsc
 } from "./financial-crypto.js";
-import { createPaymentGatewayProvider, type PaymentGatewayProvider } from "./payment-gateway.js";
+import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
@@ -1901,7 +1901,7 @@ export async function registerFinanceRoutes(
         return reply.code(503).send({ error: "A real Razorpay payment ID is required. Synthetic sandbox and unsupported-provider refunds are disabled." });
       }
 
-      let providerRefund;
+      let providerRefund: ProviderRefundResult;
       try {
         providerRefund = initialOrder.provider_refund_id
           ? await gateway.fetchRefund(initialOrder.provider_refund_id)
