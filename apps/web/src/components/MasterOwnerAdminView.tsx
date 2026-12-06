@@ -37,6 +37,39 @@ type OwnerSecurityEvent = {
   created_at: string;
 };
 
+type OwnerFinanceOverview = {
+  gateway_mode: "sandbox" | "live";
+  live_provider_configured: boolean;
+  bank_verification_configured: boolean;
+  payout_provider_configured: boolean;
+  metrics: {
+    total_verified_payments_paise: number;
+    total_verified_payments_count: number;
+    subscription_revenue_paise: number;
+    failed_transactions_count: number;
+    pending_transactions_count: number;
+    active_paid_subscribers_count: number;
+    verified_subscription_payments_count: number;
+    pending_subscription_payments_count: number;
+    open_fraud_alerts_count: number;
+    ledger_balanced: boolean;
+  };
+  recent_payments: Array<{
+    id: string;
+    user_email: string;
+    order_kind: string;
+    plan_code: string | null;
+    amount_paise: number;
+    status: string;
+    provider: string;
+    provider_order_id: string;
+    provider_payment_id: string | null;
+    verified_at: string | null;
+    failure_reason: string | null;
+    created_at: string;
+  }>;
+};
+
 type OwnerIdentityState = {
   identity: {
     email: string;
@@ -91,8 +124,8 @@ const GOVERNANCE_MODULES = [
   {
     area: "Billing & Plan Administration",
     scope: "billing.manage",
-    status: "Grant Ready · UI Pending",
-    detail: "Subscription ledger and invoice routes pending Stage 8 billing integration."
+    status: "Overview Active · Billing Controls Pending",
+    detail: "Provider-confirmed payment metrics, pending/failed payment reporting, and recent transaction oversight are available. Refund and billing mutations remain separately gated."
   },
   {
     area: "Data Access Escalation",
@@ -187,6 +220,9 @@ export default function MasterOwnerAdminView({
 
   const [sessions, setSessions] = useState<OwnerSession[]>([]);
   const [securityEvents, setSecurityEvents] = useState<OwnerSecurityEvent[]>([]);
+  const [financeOverview, setFinanceOverview] = useState<OwnerFinanceOverview | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(false);
+  const [financeError, setFinanceError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1127,6 +1163,21 @@ export default function MasterOwnerAdminView({
     }
   }
 
+  async function handleLoadFinanceOverview() {
+    setFinanceLoading(true);
+    setFinanceError(null);
+    try {
+      const res = await apiRequest<OwnerFinanceOverview>("/owner/finance/overview");
+      if (!res.ok || !res.data) {
+        setFinanceError(res.error ?? "Could not load the financial verification report.");
+        return;
+      }
+      setFinanceOverview(res.data);
+    } finally {
+      setFinanceLoading(false);
+    }
+  }
+
   async function handleLoadAudit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -1748,6 +1799,95 @@ export default function MasterOwnerAdminView({
             )}
           </section>
         </>
+      )}
+
+      {pinCreated && user.role === "master_owner" && (
+        <section className="panel-card">
+          <div className="section-title-row">
+            <div>
+              <h2>Financial Verification &amp; Subscription Report</h2>
+              <p className="muted-text">Payment figures come from FutureChange's backend ledger and provider-verification records—not user screenshots or claims.</p>
+            </div>
+            <button type="button" className="btn-secondary-sm" onClick={handleLoadFinanceOverview} disabled={financeLoading}>
+              {financeLoading ? "Loading…" : "Refresh Report"}
+            </button>
+          </div>
+          {financeError && <div className="alert-error" role="alert">{financeError}</div>}
+          {!financeOverview ? (
+            <p className="muted-text">Load the report to inspect verified subscriptions, payments awaiting provider confirmation, failures, and recent transactions.</p>
+          ) : (
+            <>
+              <div className="grid-2 top-gap">
+                <div className="list-row-vertical">
+                  <strong>Currently active paid subscribers</strong>
+                  <span className="mono-num">{financeOverview.metrics.active_paid_subscribers_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>Verified subscription payments</strong>
+                  <span className="mono-num">{financeOverview.metrics.verified_subscription_payments_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>Pending subscription payments</strong>
+                  <span className="mono-num">{financeOverview.metrics.pending_subscription_payments_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>All verified payment records</strong>
+                  <span className="mono-num">{financeOverview.metrics.total_verified_payments_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>Transactions awaiting confirmation</strong>
+                  <span className="mono-num">{financeOverview.metrics.pending_transactions_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>Failed transactions</strong>
+                  <span className="mono-num">{financeOverview.metrics.failed_transactions_count}</span>
+                </div>
+                <div className="list-row-vertical">
+                  <strong>Verified subscription revenue</strong>
+                  <span className="mono-num">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(financeOverview.metrics.subscription_revenue_paise / 100)}</span>
+                </div>
+              </div>
+              <div className="meta-inline top-gap">
+                <span className={financeOverview.live_provider_configured ? "status-label status-active" : "status-label status-paused"}>
+                  {financeOverview.live_provider_configured ? "Live payment adapter configured" : `Gateway mode: ${financeOverview.gateway_mode} · live adapter unavailable`}
+                </span>
+                <span className={financeOverview.bank_verification_configured ? "status-label status-active" : "status-label status-paused"}>
+                  {financeOverview.bank_verification_configured ? "Bank verification configured" : "Real bank verification unavailable"}
+                </span>
+                <span className={financeOverview.payout_provider_configured ? "status-label status-active" : "status-label status-paused"}>
+                  {financeOverview.payout_provider_configured ? "Payout provider configured" : "Automated payouts unavailable · settlement disabled"}
+                </span>
+                <span className={financeOverview.metrics.ledger_balanced ? "status-label status-active" : "status-label status-paused"}>
+                  {financeOverview.metrics.ledger_balanced ? "Ledger balanced" : "Ledger imbalance — investigate"}
+                </span>
+              </div>
+              <h3 className="top-gap">Recent payment records</h3>
+              {financeOverview.recent_payments.length === 0 ? (
+                <p className="muted-text">No payment records found.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr><th>User</th><th>Type / Plan</th><th>Amount</th><th>Status</th><th>Verified</th></tr>
+                    </thead>
+                    <tbody>
+                      {financeOverview.recent_payments.map(payment => (
+                        <tr key={payment.id}>
+                          <td>{payment.user_email}</td>
+                          <td>{payment.order_kind} {payment.plan_code ? `· ${payment.plan_code}` : ""}</td>
+                          <td className="mono-num">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(payment.amount_paise / 100)}</td>
+                          <td><span className={`status-label ${payment.status === "verified" ? "status-active" : payment.status === "failed" ? "status-paused" : ""}`}>{payment.status}</span></td>
+                          <td>{payment.verified_at ? formatDateTime(payment.verified_at) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className="muted-text top-gap">A pending payment is not counted as a paid subscription. Live payments remain disabled until provider credentials, webhook configuration, real test-account checks, and release approval are completed.</p>
+            </>
+          )}
+        </section>
       )}
 
       <section className="panel-card">

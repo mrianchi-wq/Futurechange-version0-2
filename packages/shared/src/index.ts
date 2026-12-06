@@ -231,6 +231,7 @@ export interface OwnerFinanceOverview {
   gateway_mode: "sandbox" | "live";
   live_provider_configured: boolean;
   bank_verification_configured: boolean;
+  payout_provider_configured: boolean;
   metrics: {
     total_verified_payments_paise: number;
     total_verified_payments_count: number;
@@ -244,6 +245,10 @@ export interface OwnerFinanceOverview {
     total_withdrawals_pending_paise: number;
     total_refunds_paise: number;
     failed_transactions_count: number;
+    pending_transactions_count: number;
+    active_paid_subscribers_count: number;
+    verified_subscription_payments_count: number;
+    pending_subscription_payments_count: number;
     open_fraud_alerts_count: number;
     ledger_total_debits_paise: number;
     ledger_total_credits_paise: number;

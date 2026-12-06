@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,8 @@ const MIGRATIONS = [
   "011_owner_identity_management.sql",
   "012_rls_policy_fixes.sql",
   "013_financial_system.sql",
-  "014_ai_chatbot.sql"
+  "014_ai_chatbot.sql",
+  "015_payment_webhook_idempotency.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -115,7 +116,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '014_ai_chatbot' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
@@ -160,6 +161,20 @@ async function buildApiApp(
   aiOptions?: AiRoutesOptions
 ) {
   const app = Fastify({ logger: false, trustProxy: true });
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "buffer" },
+    (request, body, done) => {
+      const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      (request as typeof request & { rawBody?: Buffer }).rawBody = rawBody;
+      try {
+        done(null, JSON.parse(rawBody.toString("utf8")));
+      } catch (error) {
+        done(error as Error);
+      }
+    }
+  );
   registerHttpSecurity(app);
   await app.register(rateLimit, { global: false, hook: "preHandler" });
   await registerAuthRoutes(app, pool, contactDelivery ? { contactDelivery } : {});
@@ -805,7 +820,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       );
       assert.equal(Number(sysAccs.rows[0]?.count ?? 0), 8);
 
-      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 11 financial user/admin tables
+      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 12 financial user/admin tables
       const missingRls = await adminPool.query<{ relname: string }>(
         `SELECT c.relname
            FROM pg_class c
@@ -815,7 +830,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
               'financial_accounts', 'financial_ledger_transactions', 'financial_ledger_entries',
               'user_bank_accounts', 'user_upi_accounts', 'payment_orders',
               'user_subscriptions', 'referral_codes', 'referral_attributions',
-              'withdrawal_requests', 'financial_fraud_alerts'
+              'withdrawal_requests', 'financial_fraud_alerts', 'payment_webhook_events'
             )
             AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)`
       );
@@ -986,20 +1001,208 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       });
       assert.equal(orderRes.statusCode, 201);
 
-      // Finance User B cannot view User A's financial ledger, bank accounts, or payment orders under RLS
+      // Provider webhook inbox is unique per provider delivery ID and remains tenant-isolated.
+      const webhookOrder = await withUserTransaction(appPool, finA.id, async client => {
+        const order = await client.query<{ provider_order_id: string }>(
+          "SELECT provider_order_id FROM payment_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+          [finA.id]
+        );
+        assert.ok(order.rows[0]?.provider_order_id);
+        const values = [finA.id, "evt_test_finance_0001", "a".repeat(64), order.rows[0].provider_order_id];
+        const first = await client.query(
+          `INSERT INTO payment_webhook_events (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, 'payment.captured')
+           ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`,
+          values
+        );
+        const duplicate = await client.query(
+          `INSERT INTO payment_webhook_events (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, 'payment.captured')
+           ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`,
+          values
+        );
+        return { providerOrderId: order.rows[0].provider_order_id, first: first.rowCount, duplicate: duplicate.rowCount };
+      });
+      assert.equal(webhookOrder.first, 1);
+      assert.equal(webhookOrder.duplicate, 0);
+
+      // Exercise the actual signed webhook route: exact retries deduplicate, event-ID collisions reject,
+      // and a late failure event cannot downgrade a payment already awaiting captured-payment verification.
+      const previousGatewayEnv = {
+        mode: process.env.PAYMENT_GATEWAY_MODE,
+        keyId: process.env.RAZORPAY_KEY_ID,
+        keySecret: process.env.RAZORPAY_KEY_SECRET,
+        webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET
+      };
+      const webhookSecret = "razorpay-webhook-integration-secret";
+      process.env.PAYMENT_GATEWAY_MODE = "sandbox";
+      process.env.RAZORPAY_KEY_ID = "rzp_test_integration_key";
+      process.env.RAZORPAY_KEY_SECRET = "razorpay-test-integration-secret";
+      process.env.RAZORPAY_WEBHOOK_SECRET = webhookSecret;
+      try {
+        const capturedBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_webhook_integration_123", order_id: webhookOrder.providerOrderId } } }
+        });
+        const capturedSignature = createHmac("sha256", webhookSecret).update(capturedBody).digest("hex");
+        const webhookHeaders = {
+          "content-type": "application/json",
+          "x-razorpay-signature": capturedSignature,
+          "x-razorpay-event-id": "evt_route_capture_0001"
+        };
+        const firstDelivery = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: webhookHeaders,
+          payload: capturedBody
+        });
+        assert.equal(firstDelivery.statusCode, 200, firstDelivery.body);
+        assert.equal(firstDelivery.json().duplicate, false);
+
+        const retryDelivery = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: webhookHeaders,
+          payload: capturedBody
+        });
+        assert.equal(retryDelivery.statusCode, 200, retryDelivery.body);
+        assert.equal(retryDelivery.json().duplicate, true);
+
+        // The delivery ID header is not part of Razorpay's body HMAC; exact-body replay
+        // remains deduplicated even if an intermediary changes that unsigned header.
+        const replayWithDifferentHeader = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: { ...webhookHeaders, "x-razorpay-event-id": "evt_header_changed_9999" },
+          payload: capturedBody
+        });
+        assert.equal(replayWithDifferentHeader.statusCode, 200, replayWithDifferentHeader.body);
+        assert.equal(replayWithDifferentHeader.json().duplicate, true);
+
+        const conflictingBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_different_conflicting_456", order_id: webhookOrder.providerOrderId } } }
+        });
+        const conflicting = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            ...webhookHeaders,
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(conflictingBody).digest("hex")
+          },
+          payload: conflictingBody
+        });
+        assert.equal(conflicting.statusCode, 409, conflicting.body);
+
+        const paymentIdMismatchBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_other_payment_id_789", order_id: webhookOrder.providerOrderId } } }
+        });
+        const paymentIdMismatch = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(paymentIdMismatchBody).digest("hex"),
+            "x-razorpay-event-id": "evt_payment_id_mismatch_0004"
+          },
+          payload: paymentIdMismatchBody
+        });
+        assert.equal(paymentIdMismatch.statusCode, 409, paymentIdMismatch.body);
+
+        const lateFailureBody = JSON.stringify({
+          event: "payment.failed",
+          payload: {
+            payment: {
+              entity: {
+                id: "pay_webhook_integration_123",
+                order_id: webhookOrder.providerOrderId,
+                error_description: "Late failure delivery"
+              }
+            }
+          }
+        });
+        const lateFailure = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(lateFailureBody).digest("hex"),
+            "x-razorpay-event-id": "evt_route_failure_0002"
+          },
+          payload: lateFailureBody
+        });
+        assert.equal(lateFailure.statusCode, 200, lateFailure.body);
+        const webhookOrderState = await withUserTransaction(appPool, finA.id, async client => {
+          const row = await client.query<{ status: string; provider_payment_id: string | null }>(
+            "SELECT status, provider_payment_id FROM payment_orders WHERE provider_order_id = $1",
+            [webhookOrder.providerOrderId]
+          );
+          return row.rows[0];
+        });
+        assert.equal(webhookOrderState.status, "pending_verification");
+        assert.equal(webhookOrderState.provider_payment_id, "pay_webhook_integration_123");
+
+        // A delayed captured delivery must never reopen an order that has already been refunded.
+        await adminPool.query(
+          "UPDATE payment_orders SET status = 'refunded', refunded_at = now() WHERE provider_order_id = $1",
+          [webhookOrder.providerOrderId]
+        );
+        const afterRefundBody = JSON.stringify({
+          event: "payment.captured",
+          payload: {
+            payment: {
+              entity: {
+                id: "pay_webhook_integration_123",
+                order_id: webhookOrder.providerOrderId,
+                captured: true
+              }
+            }
+          }
+        });
+        const afterRefund = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(afterRefundBody).digest("hex"),
+            "x-razorpay-event-id": "evt_capture_after_refund_0003"
+          },
+          payload: afterRefundBody
+        });
+        assert.equal(afterRefund.statusCode, 409, afterRefund.body);
+        const refundedStatus = await adminPool.query<{ status: string }>(
+          "SELECT status FROM payment_orders WHERE provider_order_id = $1",
+          [webhookOrder.providerOrderId]
+        );
+        assert.equal(refundedStatus.rows[0]?.status, "refunded");
+      } finally {
+        if (previousGatewayEnv.mode === undefined) delete process.env.PAYMENT_GATEWAY_MODE;
+        else process.env.PAYMENT_GATEWAY_MODE = previousGatewayEnv.mode;
+        if (previousGatewayEnv.keyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+        else process.env.RAZORPAY_KEY_ID = previousGatewayEnv.keyId;
+        if (previousGatewayEnv.keySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+        else process.env.RAZORPAY_KEY_SECRET = previousGatewayEnv.keySecret;
+        if (previousGatewayEnv.webhookSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        else process.env.RAZORPAY_WEBHOOK_SECRET = previousGatewayEnv.webhookSecret;
+      }
+
+      // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
-        const [banks, orders, entries] = await Promise.all([
+        const [banks, orders, entries, webhookEvents] = await Promise.all([
           client.query("SELECT id FROM user_bank_accounts"),
           client.query("SELECT id FROM payment_orders"),
-          client.query("SELECT id FROM financial_ledger_entries")
+          client.query("SELECT id FROM financial_ledger_entries"),
+          client.query("SELECT id FROM payment_webhook_events")
         ]);
         return {
           banks: banks.rowCount ?? 0,
           orders: orders.rowCount ?? 0,
-          entries: entries.rowCount ?? 0
+          entries: entries.rowCount ?? 0,
+          webhookEvents: webhookEvents.rowCount ?? 0
         };
       });
-      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0 });
+      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0 });
 
       // Ordinary user denied /owner/finance/overview; Master Owner granted billing operator oversight
       const userOwnerDenied = await app.inject({
@@ -1041,7 +1244,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
     });
 
     try {
-      // 1. Verify FORCE ROW LEVEL SECURITY and schema_migrations entry for 014
+      // 1. Verify FORCE ROW LEVEL SECURITY and schema_migrations entry for 015
       const migRow = await adminPool.query(
         "SELECT 1 FROM schema_migrations WHERE version = '014_ai_chatbot' LIMIT 1"
       );
@@ -1056,6 +1259,28 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)`
       );
       assert.equal(missingAiRls.rowCount, 0);
+
+      const webhookMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
+      );
+      assert.equal(webhookMigration.rowCount, 1);
+      const webhookRls = await adminPool.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'public.payment_webhook_events'::regclass"
+      );
+      assert.equal(webhookRls.rows[0]?.relrowsecurity, true);
+      assert.equal(webhookRls.rows[0]?.relforcerowsecurity, true);
+      const webhookUnique = await adminPool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM pg_indexes
+          WHERE schemaname = 'public' AND tablename = 'payment_webhook_events'
+            AND indexdef ILIKE '%UNIQUE%provider%provider_event_id%'`
+      );
+      assert.equal(Number(webhookUnique.rows[0]?.count ?? 0) >= 1, true);
+      const webhookPayloadUnique = await adminPool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM pg_indexes
+          WHERE schemaname = 'public' AND tablename = 'payment_webhook_events'
+            AND indexdef ILIKE '%UNIQUE%provider%payload_sha256%'`
+      );
+      assert.equal(Number(webhookPayloadUnique.rows[0]?.count ?? 0) >= 1, true);
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(

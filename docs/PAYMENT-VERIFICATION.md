@@ -1,0 +1,72 @@
+# FutureChange Payment Verification
+
+## Non-negotiable activation rule
+
+A paid plan is activated only after the authenticated backend confirms the provider order ID, payment ID, amount, INR currency, and captured status against Razorpay's API. A browser redirect, user-entered UTR, screenshot, or webhook notification by itself is not payment proof.
+
+## Supported modes
+
+| Mode | Configuration | Behaviour |
+|---|---|---|
+| Local simulator | `PAYMENT_GATEWAY_MODE=sandbox`, no Razorpay credentials, `PAYMENT_SANDBOX_WEBHOOK_SECRET` | Generates clearly labelled synthetic sandbox orders/proofs. Never represents real money. |
+| Razorpay test | `PAYMENT_GATEWAY_MODE=sandbox`, all three `rzp_test_` credentials | Creates real Razorpay test orders and verifies payments through Razorpay's API. Synthetic proof endpoint is disabled. |
+| Razorpay live | `PAYMENT_GATEWAY_MODE=live`, all three `rzp_live_` credentials | Creates real orders and checks captured payment status with Razorpay. Production rejects test key IDs. |
+
+The three Razorpay secrets are:
+- `RAZORPAY_KEY_ID`
+- `RAZORPAY_KEY_SECRET`
+- `RAZORPAY_WEBHOOK_SECRET`
+
+Store them only in the deployment secret manager or private server environment. Never commit them, place them in Vite variables, or send them in chat.
+
+## Razorpay webhook
+
+Configure the HTTPS webhook URL:
+
+`https://YOUR_API_HOST/finance/webhooks/gateway`
+
+Subscribe to:
+- `payment.captured`
+- `payment.failed`
+
+Use the webhook secret from the same Razorpay mode as the API key pair. The API captures the original request bytes and validates `x-razorpay-signature` before accepting the payload. Captured webhook events are stored as pending verification; the backend then independently retrieves the payment from Razorpay before ledger posting and subscription activation. A webhook event alone never activates access.
+
+If the customer closes checkout before the browser callback, the authenticated verification endpoint can reconcile an order using the payment ID recorded from the signed webhook. The provider API must still confirm the captured payment.
+
+### Duplicate and out-of-order webhook protection
+
+Each signed Razorpay delivery is recorded in the tenant-scoped `payment_webhook_events` inbox before its payment-order state is changed. Razorpay's `x-razorpay-event-id` header is recorded as a delivery identifier, but it is not itself covered by the body HMAC. Therefore the database enforces uniqueness on both the provider/event ID and the SHA-256 hash of the exact signed request bytes. Exact-body replays remain deduplicated even if an intermediary changes the unsigned event-ID header; when the header is absent, the payload hash is also used as the deterministic event key. Retries do not repeat payment-state changes or duplicate audit entries.
+
+The inbox stores only event metadata and a payload hash, not the raw payment payload. It is protected by forced row-level security. Reuse of an event ID with different payload/order data, or a captured event that conflicts with an already-associated payment ID, is flagged for review and rejected. A late `payment.failed` delivery cannot downgrade an order already carrying a captured payment ID into a failed state, and a captured delivery cannot reopen an already refunded or reversed order. Captured events remain pending until provider API confirmation.
+
+## Owner reporting
+
+The Master Owner financial report is served by `GET /owner/finance/overview` and displays:
+- verified subscription-payment count and revenue;
+- pending subscription payments and all pending transactions;
+- failed transactions;
+- recent payment records and their verification timestamps;
+- gateway and bank-verification adapter availability; and
+- ledger balance status.
+
+Pending payments are not included in verified subscription totals. The dashboard is a deterministic report of backend records; AI must summarize these records without overriding their verification status.
+
+
+## Customer checkout flow
+
+Authenticated users can open **Plans & Billing**, select an active subscription plan, optionally enter a referral code, and create an idempotent payment order. With Razorpay credentials configured, the web client opens the hosted Razorpay Checkout script using the public key ID and provider order ID; the checkout callback is submitted to `POST /finance/payments/verify`. The server independently retrieves the payment from Razorpay and only then activates the subscription and credits eligible referral rewards.
+
+When the API reports `sandbox_simulation_enabled: true`, the page offers only the local sandbox simulation path. This is a development-only test path, not a customer payment method. The API disables it when Razorpay test credentials are configured and in production. A closed checkout or delayed provider confirmation is shown as pending; the browser must never infer successful payment from a redirect or client-side callback alone.
+
+## Still blocked / release gates
+
+- Bank-account ownership verification is a separate integration. `bank_verification_configured` remains false; no bank account is marked live-verified by this adapter.
+- Automated payouts are not integrated. `payout_provider_configured` is explicitly false, and the Master Owner settlement action returns HTTP 503 instead of generating a placeholder UTR or marking money paid. Processing/failure review remains available; settlement must wait for an authorised payout adapter and provider-confirmed transfer result.
+- A customer-facing Plans & Billing screen is now wired to create subscription orders, launch Razorpay Checkout when provider keys are configured, submit the provider callback to backend verification, and display pending versus verified outcomes.
+- The local sandbox simulator is exposed to the UI only when the API explicitly reports `sandbox_simulation_enabled`; it is visibly labelled as synthetic and never represents a real charge.
+- The browser checkout flow still requires automated browser coverage and a genuine Razorpay test-account run.
+- Webhook deduplication, event collision handling, out-of-order event guards, and tenant isolation are implemented with PostgreSQL integration assertions; end-to-end delivery against a genuine Razorpay test account and scheduled reconciliation still need provider-account testing.
+- A genuine Razorpay test account must be configured and exercised before considering the provider test stage complete.
+- Live payments require independent security review, production secret configuration, reconciliation tests, and explicit Master Owner release approval.
+
+Do not enable live payments or deploy this branch as production billing until every release gate is closed.

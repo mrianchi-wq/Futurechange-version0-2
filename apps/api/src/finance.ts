@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type {
@@ -253,7 +253,8 @@ export async function registerFinanceRoutes(
         plans: result.rows,
         gateway_mode: gateway.getGatewayMode(),
         live_provider_configured: gateway.isLiveProviderConfigured(),
-        bank_verification_configured: gateway.isBankVerificationConfigured()
+        bank_verification_configured: gateway.isBankVerificationConfigured(),
+        sandbox_simulation_enabled: gateway.isSandboxSimulationEnabled()
       });
     }
   );
@@ -577,6 +578,7 @@ export async function registerFinanceRoutes(
                 providerOrderId: existing.rows[0].provider_order_id,
                 gatewayMode: existing.rows[0].gateway_mode,
                 liveProviderConfigured: gateway.isLiveProviderConfigured(),
+                ...(process.env.RAZORPAY_KEY_ID?.trim() ? { checkoutKeyId: process.env.RAZORPAY_KEY_ID.trim() } : {}),
                 checkoutInstructions: `Existing order ${existing.rows[0].provider_order_id} (${existing.rows[0].gateway_mode} mode).`
               },
               idempotentReplay: true
@@ -658,7 +660,7 @@ export async function registerFinanceRoutes(
           }
 
           const internalId = randomUUID();
-          const gatewayDetails = gateway.createOrder({
+          const gatewayDetails = await gateway.createOrder({
             internalOrderId: internalId,
             provider,
             paymentMethod,
@@ -716,7 +718,7 @@ export async function registerFinanceRoutes(
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-      if (gateway.getGatewayMode() !== "sandbox" || process.env.NODE_ENV === "production") {
+      if (!gateway.isSandboxSimulationEnabled()) {
         return reply.code(403).send({ error: "Sandbox payment simulation is unavailable in live/production mode." });
       }
 
@@ -751,8 +753,8 @@ export async function registerFinanceRoutes(
   app.post<{
     Body: {
       orderId: string;
-      providerPaymentId: string;
-      signature: string;
+      providerPaymentId?: string;
+      signature?: string;
       utrOrBankRef?: string;
     };
   }>(
@@ -763,7 +765,7 @@ export async function registerFinanceRoutes(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["orderId", "providerPaymentId", "signature"],
+          required: ["orderId"],
           properties: {
             orderId: { type: "string", format: "uuid" },
             providerPaymentId: { type: "string", minLength: 6, maxLength: 120 },
@@ -790,6 +792,7 @@ export async function registerFinanceRoutes(
             status: string;
             referral_code_used: string | null;
             ledger_transaction_id: string | null;
+            provider_payment_id: string | null;
           }>(
             "SELECT * FROM payment_orders WHERE id = $1 AND user_id = $2 FOR UPDATE",
             [request.body.orderId, user.id]
@@ -806,13 +809,34 @@ export async function registerFinanceRoutes(
           }
 
           const amountPaise = Number(order.amount_paise);
-          const check = gateway.verifyPaymentSignature({
+          const providerPaymentId = request.body.providerPaymentId?.trim() || order.provider_payment_id;
+          if (!providerPaymentId) {
+            throw Object.assign(new Error("Payment confirmation has not arrived from the provider yet. Keep the subscription pending and retry after checkout confirmation."), { statusCode: 409 });
+          }
+          const check = await gateway.verifyPaymentSignature({
             provider: order.provider,
             providerOrderId: order.provider_order_id,
-            providerPaymentId: request.body.providerPaymentId.trim(),
-            signature: request.body.signature.trim(),
+            providerPaymentId,
+            signature: request.body.signature?.trim(),
             amountPaise
           });
+
+          if (!check.valid && check.retryable) {
+            await client.query(
+              `UPDATE payment_orders
+                  SET status = 'pending_verification',
+                      provider_payment_id = $2,
+                      failure_reason = $3,
+                      updated_at = now()
+                WHERE id = $1`,
+              [order.id, providerPaymentId, check.reason ?? "Provider confirmation is pending."]
+            );
+            return {
+              verified: false,
+              pending: true,
+              reason: check.reason ?? "Provider confirmation is pending."
+            };
+          }
 
           if (!check.valid) {
             await client.query(
@@ -870,6 +894,7 @@ export async function registerFinanceRoutes(
           await client.query(
             `UPDATE payment_orders
                 SET status = 'verified',
+                    failure_reason = NULL,
                     provider_payment_id = $2,
                     utr_or_bank_ref = $3,
                     verification_signature_valid = true,
@@ -877,7 +902,7 @@ export async function registerFinanceRoutes(
                     verified_at = now(),
                     updated_at = now()
               WHERE id = $1`,
-            [order.id, request.body.providerPaymentId.trim(), request.body.utrOrBankRef?.trim() ?? null, ledgerTxId]
+            [order.id, providerPaymentId, request.body.utrOrBankRef?.trim() ?? null, ledgerTxId]
           );
 
           let referralCreditedPaise = 0;
@@ -1006,6 +1031,13 @@ export async function registerFinanceRoutes(
         });
 
         if (!outcome.verified) {
+          if ("pending" in outcome && outcome.pending) {
+            return reply.code(202).send({
+              verified: false,
+              status: "pending_verification",
+              reason: outcome.reason
+            });
+          }
           return reply.code(400).send({ error: outcome.reason });
         }
         return reply.send(outcome);
@@ -1654,6 +1686,10 @@ export async function registerFinanceRoutes(
             service_revenue_paise: string;
             refunded_paise: string;
             failed_count: string;
+            pending_count: string;
+            verified_subscription_count: string;
+            pending_subscription_count: string;
+            active_paid_subscribers_count: string;
           }>(
             `SELECT
                coalesce(sum(CASE WHEN status IN ('verified','refunded','reversed') THEN amount_paise ELSE 0 END), 0)::text AS verified_paise,
@@ -1661,7 +1697,11 @@ export async function registerFinanceRoutes(
                coalesce(sum(CASE WHEN status = 'verified' AND order_kind = 'subscription' THEN amount_paise ELSE 0 END), 0)::text AS subscription_revenue_paise,
                coalesce(sum(CASE WHEN status = 'verified' AND order_kind = 'paid_service' THEN amount_paise ELSE 0 END), 0)::text AS service_revenue_paise,
                coalesce(sum(CASE WHEN status IN ('refunded','reversed') THEN amount_paise ELSE 0 END), 0)::text AS refunded_paise,
-               count(*) FILTER (WHERE status = 'failed')::text AS failed_count
+               count(*) FILTER (WHERE status = 'failed')::text AS failed_count,
+               count(*) FILTER (WHERE status IN ('created','pending_verification'))::text AS pending_count,
+               count(*) FILTER (WHERE status = 'verified' AND order_kind = 'subscription')::text AS verified_subscription_count,
+               count(*) FILTER (WHERE status IN ('created','pending_verification') AND order_kind = 'subscription')::text AS pending_subscription_count,
+               (SELECT count(DISTINCT user_id) FROM user_subscriptions WHERE status = 'active' AND expires_at > now())::text AS active_paid_subscribers_count
              FROM payment_orders`
           ),
           client.query<{ available_paise: string; pending_paise: string }>(
@@ -1739,6 +1779,7 @@ export async function registerFinanceRoutes(
           gateway_mode: gateway.getGatewayMode(),
           live_provider_configured: gateway.isLiveProviderConfigured(),
           bank_verification_configured: gateway.isBankVerificationConfigured(),
+          payout_provider_configured: false,
           metrics: {
             total_verified_payments_paise: Number(paymentStats.rows[0]?.verified_paise ?? 0),
             total_verified_payments_count: Number(paymentStats.rows[0]?.verified_count ?? 0),
@@ -1752,6 +1793,10 @@ export async function registerFinanceRoutes(
             total_withdrawals_pending_paise: Number(withdrawalStats.rows[0]?.pending_paise ?? 0),
             total_refunds_paise: Number(paymentStats.rows[0]?.refunded_paise ?? 0),
             failed_transactions_count: Number(paymentStats.rows[0]?.failed_count ?? 0),
+            pending_transactions_count: Number(paymentStats.rows[0]?.pending_count ?? 0),
+            active_paid_subscribers_count: Number(paymentStats.rows[0]?.active_paid_subscribers_count ?? 0),
+            verified_subscription_payments_count: Number(paymentStats.rows[0]?.verified_subscription_count ?? 0),
+            pending_subscription_payments_count: Number(paymentStats.rows[0]?.pending_subscription_count ?? 0),
             open_fraud_alerts_count: openFraudCount,
             ledger_total_debits_paise: totalDebits,
             ledger_total_credits_paise: totalCredits,
@@ -1797,6 +1842,11 @@ export async function registerFinanceRoutes(
       }
       const owner = await loadSession(pool, request);
       if (!owner) return reply.code(401).send({ error: "Authentication required." });
+      if (request.body.action === "settle") {
+        return reply.code(503).send({
+          error: "Payout settlement is disabled because no verified payout-provider adapter is configured. FutureChange will not mark a payout successful or invent a UTR."
+        });
+      }
 
       try {
         const updated = await withUserTransaction(pool, owner.id, async client => {
@@ -1833,7 +1883,8 @@ export async function registerFinanceRoutes(
           }
 
           if (request.body.action === "settle") {
-            const utr = request.body.utrNumber?.trim() || `UTR${Date.now()}${randomBytes(2).toString("hex").toUpperCase()}`;
+            const utr = request.body.utrNumber?.trim();
+            if (!utr) throw Object.assign(new Error("A provider-confirmed UTR is required; placeholder settlement references are not permitted."), { statusCode: 400 });
             const txId = await postDoubleEntryTransaction(client, {
               txType: "withdrawal_settled",
               referenceType: "withdrawal_request",
@@ -2063,7 +2114,7 @@ export async function registerFinanceRoutes(
         return reply.send(res);
       } catch (err) {
         const statusCode = (err as { statusCode?: number }).statusCode;
-        if (statusCode === 404 || statusCode === 409) {
+        if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
           return reply.code(statusCode).send({ error: (err as Error).message });
         }
         throw err;
@@ -2220,82 +2271,190 @@ export async function registerFinanceRoutes(
     }
   );
 
-  // 16. Cryptographically verified gateway webhook endpoint (Razorpay / Cashfree / UPI collect)
+  // 16. Razorpay webhook: authenticate the exact raw payload and record a pending confirmation.
+  // The webhook alone never activates a subscription; the payment is independently fetched
+  // from Razorpay by the authenticated verification route before ledger posting.
   app.post<{
     Body: {
-      event: "payment.captured" | "payment.failed";
-      providerOrderId: string;
-      providerPaymentId?: string;
-      paymentSignature?: string;
-      failureReason?: string;
+      event: string;
+      payload?: { payment?: { entity?: { id?: string; order_id?: string; error_description?: string } } };
     };
   }>(
     "/finance/webhooks/gateway",
-    {
-      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
-      schema: {
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: ["event", "providerOrderId"],
-          properties: {
-            event: { type: "string", enum: ["payment.captured", "payment.failed"] },
-            providerOrderId: { type: "string", minLength: 6, maxLength: 120 },
-            providerPaymentId: { type: "string", minLength: 6, maxLength: 120 },
-            paymentSignature: { type: "string", minLength: 16, maxLength: 200 },
-            failureReason: { type: "string", minLength: 2, maxLength: 240 }
-          }
-        }
-      }
-    },
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request, reply) => {
-      const sigHeader =
-        (typeof request.headers["x-futurechange-signature"] === "string"
-          ? request.headers["x-futurechange-signature"]
-          : typeof request.headers["x-razorpay-signature"] === "string"
-            ? request.headers["x-razorpay-signature"]
-            : "") ?? "";
-      const serialized = JSON.stringify(request.body);
-      if (!sigHeader || !gateway.verifyWebhookSignature(serialized, sigHeader)) {
+      const signature =
+        typeof request.headers["x-razorpay-signature"] === "string"
+          ? request.headers["x-razorpay-signature"]
+          : typeof request.headers["x-futurechange-signature"] === "string"
+            ? request.headers["x-futurechange-signature"]
+            : "";
+      const rawBody = (request as typeof request & { rawBody?: Buffer }).rawBody;
+      if (!rawBody || !signature || !gateway.verifyWebhookSignature(rawBody.toString("utf8"), signature)) {
         return reply.code(401).send({ error: "Invalid gateway webhook signature." });
       }
 
-      const ownerLookup = await pool.query<{ owner_id: string | null }>(
-        "SELECT public.lookup_payment_order_owner($1) AS owner_id",
-        [request.body.providerOrderId]
-      );
-      const orderOwnerId = ownerLookup.rows[0]?.owner_id;
-      if (!orderOwnerId) {
-        return reply.code(404).send({ error: "Payment order not found." });
+      const event = request.body?.event;
+      const payment = request.body?.payload?.payment?.entity;
+      const providerOrderId = payment?.order_id;
+      const providerPaymentId = payment?.id;
+      if (
+        !providerOrderId ||
+        !providerPaymentId ||
+        (event !== "payment.captured" && event !== "payment.failed")
+      ) {
+        return reply.code(400).send({ error: "Unsupported or incomplete Razorpay webhook event." });
       }
 
-      await withUserTransaction(pool, orderOwnerId, async client => {
-        if (request.body.event === "payment.failed") {
+      const rawPayload = (request as typeof request & { rawBody?: Buffer }).rawBody;
+      if (!rawPayload?.length) {
+        return reply.code(400).send({ error: "Original webhook payload is unavailable; refusing non-idempotent processing." });
+      }
+      const payloadSha256 = createHash("sha256").update(rawPayload).digest("hex");
+      const eventHeader = request.headers["x-razorpay-event-id"];
+      const suppliedEventId = typeof eventHeader === "string" ? eventHeader.trim() : "";
+      if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 || Array.from(suppliedEventId).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) {
+        return reply.code(400).send({ error: "Invalid Razorpay event ID header." });
+      }
+      // The delivery ID is useful for collision detection, but is not part of the
+      // body HMAC. The database also enforces uniqueness on the exact signed payload hash.
+      const providerEventId = suppliedEventId || `sha256:${payloadSha256}`;
+
+      const ownerLookup = await pool.query<{ owner_id: string | null }>(
+        "SELECT public.lookup_payment_order_owner($1) AS owner_id",
+        [providerOrderId]
+      );
+      const orderOwnerId = ownerLookup.rows[0]?.owner_id;
+      if (!orderOwnerId) return reply.code(404).send({ error: "Payment order not found." });
+
+      const outcome = await withUserTransaction(pool, orderOwnerId, async client => {
+        const accepted = await client.query<{ id: string; payload_sha256: string }>(
+          `INSERT INTO payment_webhook_events
+             (user_id, provider, provider_event_id, payload_sha256, provider_order_id, event_type)
+           VALUES ($1, 'razorpay', $2, $3, $4, $5)
+           ON CONFLICT DO NOTHING
+           RETURNING id, payload_sha256`,
+          [orderOwnerId, providerEventId, payloadSha256, providerOrderId, event]
+        );
+
+        if (!accepted.rows[0]) {
+          const prior = await client.query<{ id: string; payload_sha256: string; user_id: string; provider_order_id: string; event_type: string }>(
+            `SELECT id, payload_sha256, user_id, provider_order_id, event_type
+               FROM payment_webhook_events
+              WHERE provider = 'razorpay'
+                AND (provider_event_id = $1 OR payload_sha256 = $2)`,
+            [providerEventId, payloadSha256]
+          );
+          const existing = prior.rows[0];
+          if (prior.rows.length !== 1 || !existing || existing.user_id !== orderOwnerId ||
+              existing.provider_order_id !== providerOrderId || existing.event_type !== event ||
+              existing.payload_sha256 !== payloadSha256) {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: "high",
+              alertType: "payment_webhook_event_collision",
+              referenceType: "payment_order",
+              referenceId: null,
+              summary: "A previously received provider webhook event ID was reused with different payment data.",
+              details: { providerEventId, providerOrderId, event }
+            });
+            return { duplicate: false, conflict: true };
+          }
+          return { duplicate: true, conflict: false };
+        }
+
+        if (event === "payment.failed") {
           await client.query(
             `UPDATE payment_orders
                 SET status = 'failed', failure_reason = $2, updated_at = now()
-              WHERE provider_order_id = $1 AND status IN ('created', 'pending_verification')`,
-            [request.body.providerOrderId, request.body.failureReason?.trim() || "Gateway reported payment failure."]
+              WHERE provider_order_id = $1
+                AND (status = 'created' OR (status = 'pending_verification' AND provider_payment_id IS NULL))`,
+            [providerOrderId, payment?.error_description?.slice(0, 240) || "Razorpay reported payment failure."]
           );
           await client.query(
             `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
              VALUES ($1, 'finance.webhook.payment_failed', 'payment_order', 'failure', $2::jsonb)`,
-            [orderOwnerId, JSON.stringify({ providerOrderId: request.body.providerOrderId })]
+            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId, providerEventId })]
           );
-          return;
+        } else {
+          const order = await client.query<{ id: string; status: string; provider_payment_id: string | null }>(
+            `SELECT id, status, provider_payment_id FROM payment_orders
+              WHERE provider_order_id = $1 FOR UPDATE`,
+            [providerOrderId]
+          );
+          const current = order.rows[0];
+          if (!current) {
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
+            return { duplicate: false, conflict: true };
+          }
+          if (current.status === "refunded" || current.status === "reversed") {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: "critical",
+              alertType: "captured_webhook_after_payment_reversal",
+              referenceType: "payment_order",
+              referenceId: current.id,
+              summary: "A captured webhook arrived for an order already marked refunded or reversed; automatic state changes were blocked.",
+              details: { providerOrderId, providerPaymentId, status: current.status }
+            });
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
+            return { duplicate: false, conflict: true };
+          }
+          if (current.provider_payment_id && current.provider_payment_id !== providerPaymentId) {
+            await recordFraudAlert(client, {
+              userId: orderOwnerId,
+              severity: current.status === "verified" ? "critical" : "high",
+              alertType: "payment_webhook_payment_id_mismatch",
+              referenceType: "payment_order",
+              referenceId: current.id,
+              summary: "A captured webhook referenced a different payment ID than the one already associated with this order.",
+              details: { providerOrderId, existingPaymentId: current.provider_payment_id, incomingPaymentId: providerPaymentId }
+            });
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
+            return { duplicate: false, conflict: true };
+          }
+          if (current.status !== "verified") {
+            await client.query(
+              `UPDATE payment_orders
+                  SET status = 'pending_verification',
+                      provider_payment_id = $2,
+                      failure_reason = NULL,
+                      updated_at = now()
+                WHERE provider_order_id = $1
+                  AND (provider_payment_id IS NULL OR provider_payment_id = $2)`,
+              [providerOrderId, providerPaymentId]
+            );
+          }
+          await client.query(
+            `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
+             VALUES ($1, 'finance.webhook.payment_captured_pending_verification', 'payment_order', 'success', $2::jsonb)`,
+            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId, providerEventId })]
+          );
         }
 
         await client.query(
-          `UPDATE payment_orders
-              SET status = CASE WHEN status = 'created' THEN 'pending_verification' ELSE status END,
-                  provider_payment_id = coalesce(provider_payment_id, $2),
-                  updated_at = now()
-            WHERE provider_order_id = $1`,
-          [request.body.providerOrderId, request.body.providerPaymentId ?? null]
+          `UPDATE payment_webhook_events SET processing_status = 'processed', processed_at = now() WHERE id = $1`,
+          [accepted.rows[0].id]
         );
+        return { duplicate: false, conflict: false };
       });
 
-      return reply.send({ accepted: true });
+      if (outcome.conflict) {
+        return reply.code(409).send({ error: "Webhook event conflicts with previously recorded payment data; flagged for review." });
+      }
+      if (outcome.duplicate) {
+        return reply.send({ accepted: true, duplicate: true, verification: "already_recorded" });
+      }
+      return reply.send({ accepted: true, duplicate: false, verification: "pending_provider_api_confirmation" });
     }
   );
 }

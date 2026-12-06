@@ -28,6 +28,7 @@ BEGIN
      OR to_regclass('public.referral_attributions') IS NULL
      OR to_regclass('public.withdrawal_requests') IS NULL
      OR to_regclass('public.financial_fraud_alerts') IS NULL
+     OR to_regclass('public.payment_webhook_events') IS NULL
      OR to_regclass('public.ai_conversations') IS NULL
      OR to_regclass('public.ai_messages') IS NULL
      OR to_regclass('public.schema_migrations') IS NULL THEN
@@ -75,6 +76,11 @@ BEGIN
     RAISE EXCEPTION 'Restricted runtime role futurechange_app is missing or overly privileged';
   END IF;
 
+  IF has_column_privilege('futurechange_app', 'public.payment_webhook_events', 'provider_event_id', 'UPDATE')
+     OR NOT has_column_privilege('futurechange_app', 'public.payment_webhook_events', 'processing_status', 'UPDATE') THEN
+    RAISE EXCEPTION 'Webhook runtime permissions must allow only processing-state updates, not event identity changes';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1
       FROM pg_proc p
@@ -99,8 +105,10 @@ BEGIN
     SELECT 1 FROM public.schema_migrations WHERE version = '013_financial_system'
   ) OR NOT EXISTS (
     SELECT 1 FROM public.schema_migrations WHERE version = '014_ai_chatbot'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations WHERE version = '015_payment_webhook_idempotency'
   ) THEN
-    RAISE EXCEPTION 'Migrations 011, 012, 013, and 014 must be recorded in schema_migrations';
+    RAISE EXCEPTION 'Migrations 011 through 015 must be recorded in schema_migrations';
   END IF;
 
   IF EXISTS (
@@ -116,7 +124,7 @@ BEGIN
          'financial_accounts', 'financial_ledger_transactions', 'financial_ledger_entries',
          'user_bank_accounts', 'user_upi_accounts', 'payment_orders',
          'user_subscriptions', 'referral_codes', 'referral_attributions',
-         'withdrawal_requests', 'financial_fraud_alerts',
+         'withdrawal_requests', 'financial_fraud_alerts', 'payment_webhook_events',
          'ai_conversations', 'ai_messages'
        )
        AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
