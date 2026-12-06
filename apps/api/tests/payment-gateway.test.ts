@@ -81,6 +81,18 @@ test("live mode requires a configured Razorpay webhook secret", async () => {
   });
 });
 
+test("production live mode refuses Razorpay test credentials", async () => {
+  await withEnv({
+    NODE_ENV: "production",
+    PAYMENT_GATEWAY_MODE: "live",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "secret",
+    RAZORPAY_WEBHOOK_SECRET: "webhook-secret"
+  }, async () => {
+    assert.throws(() => createPaymentGatewayProvider().getGatewayMode(), /Production live mode requires a Razorpay live key ID/);
+  });
+});
+
 test("Razorpay payment verification checks checkout HMAC and provider captured status", async () => {
   await withEnv({
     PAYMENT_GATEWAY_MODE: "live",
