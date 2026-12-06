@@ -658,7 +658,7 @@ export async function registerFinanceRoutes(
           }
 
           const internalId = randomUUID();
-          const gatewayDetails = gateway.createOrder({
+          const gatewayDetails = await gateway.createOrder({
             internalOrderId: internalId,
             provider,
             paymentMethod,
@@ -806,7 +806,7 @@ export async function registerFinanceRoutes(
           }
 
           const amountPaise = Number(order.amount_paise);
-          const check = gateway.verifyPaymentSignature({
+          const check = await gateway.verifyPaymentSignature({
             provider: order.provider,
             providerOrderId: order.provider_order_id,
             providerPaymentId: request.body.providerPaymentId.trim(),
@@ -2220,67 +2220,60 @@ export async function registerFinanceRoutes(
     }
   );
 
-  // 16. Cryptographically verified gateway webhook endpoint (Razorpay / Cashfree / UPI collect)
+  // 16. Razorpay webhook: authenticate the exact raw payload and record a pending confirmation.
+  // The webhook alone never activates a subscription; the payment is independently fetched
+  // from Razorpay by the authenticated verification route before ledger posting.
   app.post<{
     Body: {
-      event: "payment.captured" | "payment.failed";
-      providerOrderId: string;
-      providerPaymentId?: string;
-      paymentSignature?: string;
-      failureReason?: string;
+      event: string;
+      payload?: { payment?: { entity?: { id?: string; order_id?: string; error_description?: string } } };
     };
   }>(
     "/finance/webhooks/gateway",
-    {
-      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
-      schema: {
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: ["event", "providerOrderId"],
-          properties: {
-            event: { type: "string", enum: ["payment.captured", "payment.failed"] },
-            providerOrderId: { type: "string", minLength: 6, maxLength: 120 },
-            providerPaymentId: { type: "string", minLength: 6, maxLength: 120 },
-            paymentSignature: { type: "string", minLength: 16, maxLength: 200 },
-            failureReason: { type: "string", minLength: 2, maxLength: 240 }
-          }
-        }
-      }
-    },
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request, reply) => {
-      const sigHeader =
-        (typeof request.headers["x-futurechange-signature"] === "string"
-          ? request.headers["x-futurechange-signature"]
-          : typeof request.headers["x-razorpay-signature"] === "string"
-            ? request.headers["x-razorpay-signature"]
-            : "") ?? "";
-      const serialized = JSON.stringify(request.body);
-      if (!sigHeader || !gateway.verifyWebhookSignature(serialized, sigHeader)) {
+      const signature =
+        typeof request.headers["x-razorpay-signature"] === "string"
+          ? request.headers["x-razorpay-signature"]
+          : typeof request.headers["x-futurechange-signature"] === "string"
+            ? request.headers["x-futurechange-signature"]
+            : "";
+      const rawBody = (request as typeof request & { rawBody?: Buffer }).rawBody;
+      if (!rawBody || !signature || !gateway.verifyWebhookSignature(rawBody.toString("utf8"), signature)) {
         return reply.code(401).send({ error: "Invalid gateway webhook signature." });
+      }
+
+      const event = request.body?.event;
+      const payment = request.body?.payload?.payment?.entity;
+      const providerOrderId = payment?.order_id;
+      const providerPaymentId = payment?.id;
+      if (
+        !providerOrderId ||
+        !providerPaymentId ||
+        (event !== "payment.captured" && event !== "payment.failed")
+      ) {
+        return reply.code(400).send({ error: "Unsupported or incomplete Razorpay webhook event." });
       }
 
       const ownerLookup = await pool.query<{ owner_id: string | null }>(
         "SELECT public.lookup_payment_order_owner($1) AS owner_id",
-        [request.body.providerOrderId]
+        [providerOrderId]
       );
       const orderOwnerId = ownerLookup.rows[0]?.owner_id;
-      if (!orderOwnerId) {
-        return reply.code(404).send({ error: "Payment order not found." });
-      }
+      if (!orderOwnerId) return reply.code(404).send({ error: "Payment order not found." });
 
       await withUserTransaction(pool, orderOwnerId, async client => {
-        if (request.body.event === "payment.failed") {
+        if (event === "payment.failed") {
           await client.query(
             `UPDATE payment_orders
                 SET status = 'failed', failure_reason = $2, updated_at = now()
               WHERE provider_order_id = $1 AND status IN ('created', 'pending_verification')`,
-            [request.body.providerOrderId, request.body.failureReason?.trim() || "Gateway reported payment failure."]
+            [providerOrderId, payment?.error_description?.slice(0, 240) || "Razorpay reported payment failure."]
           );
           await client.query(
             `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
              VALUES ($1, 'finance.webhook.payment_failed', 'payment_order', 'failure', $2::jsonb)`,
-            [orderOwnerId, JSON.stringify({ providerOrderId: request.body.providerOrderId })]
+            [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId })]
           );
           return;
         }
@@ -2290,12 +2283,17 @@ export async function registerFinanceRoutes(
               SET status = CASE WHEN status = 'created' THEN 'pending_verification' ELSE status END,
                   provider_payment_id = coalesce(provider_payment_id, $2),
                   updated_at = now()
-            WHERE provider_order_id = $1`,
-          [request.body.providerOrderId, request.body.providerPaymentId ?? null]
+            WHERE provider_order_id = $1 AND status IN ('created', 'pending_verification')`,
+          [providerOrderId, providerPaymentId]
+        );
+        await client.query(
+          `INSERT INTO audit_events (actor_user_id, action, target_type, outcome, metadata)
+           VALUES ($1, 'finance.webhook.payment_captured_pending_verification', 'payment_order', 'success', $2::jsonb)`,
+          [orderOwnerId, JSON.stringify({ providerOrderId, providerPaymentId })]
         );
       });
 
-      return reply.send({ accepted: true });
+      return reply.send({ accepted: true, verification: "pending_provider_api_confirmation" });
     }
   );
 }
