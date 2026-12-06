@@ -751,8 +751,8 @@ export async function registerFinanceRoutes(
   app.post<{
     Body: {
       orderId: string;
-      providerPaymentId: string;
-      signature: string;
+      providerPaymentId?: string;
+      signature?: string;
       utrOrBankRef?: string;
     };
   }>(
