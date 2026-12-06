@@ -61,7 +61,7 @@ function readConfig(): RazorpayXConfig | null {
   return {
     keyId, keySecret, sourceAccountNumber, webhookSecret,
     payoutsEnabled: process.env.RAZORPAYX_LIVE_PAYOUTS_ENABLED?.trim() === "true",
-    validationEnabled: process.env.RAZORPAYX_LIVE_VALIDATION_ENABLED?.trim() === "true"
+    validationEnabled: process.env.RAZORPAYX_LIVE_VALIDATION_ENABLED?.trim() === "true" && process.env.RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT?.trim() === "razorpayx_lite"
   };
 }
 
