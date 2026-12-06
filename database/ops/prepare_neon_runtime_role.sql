@@ -3,7 +3,7 @@
 -- IMPORTANT SAFETY RULES:
 --   1. DO NOT commit any real passwords into GitHub or source control.
 --   2. Execute this script ONLY as the Neon migration/table-owner role (for example `neondb_owner`)
---      over Neon's direct (unpooled) connection endpoint AFTER applying migrations 001 through 013.
+--      over Neon's direct (unpooled) connection endpoint AFTER applying migrations 001 through 014.
 --   3. Keep `DATABASE_URL` (runtime API secret) pointed to the `-pooler` endpoint using `futurechange_runtime`,
 --      NOT `neondb_owner`.
 --   4. Before running in psql, replace the psql variable or set a strong unique random password outside source control:
@@ -21,10 +21,13 @@
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'futurechange_app') THEN
-    RAISE EXCEPTION 'Base role futurechange_app is missing. Apply migrations 001..013 before preparing futurechange_runtime.';
+    RAISE EXCEPTION 'Base role futurechange_app is missing. Apply migrations 001..014 before preparing futurechange_runtime.';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '013_financial_system') THEN
     RAISE EXCEPTION 'Migration 013_financial_system must be applied before preparing futurechange_runtime.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '014_ai_chatbot') THEN
+    RAISE EXCEPTION 'Migration 014_ai_chatbot must be applied before preparing futurechange_runtime.';
   END IF;
 END;
 $$;
