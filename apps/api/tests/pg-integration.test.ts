@@ -1327,10 +1327,12 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       const refundColumns = await adminPool.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'payment_orders'
-            AND column_name IN ('provider_refund_id', 'provider_refund_status', 'provider_refund_requested_at', 'provider_refund_updated_at')`
+            AND column_name IN ('provider_refund_id', 'provider_refund_status', 'provider_refund_idempotency_key', 'provider_refund_attempt', 'provider_refund_requested_at', 'provider_refund_updated_at')`
       );
       assert.deepEqual(refundColumns.rows.map(row => row.column_name).sort(), [
+        "provider_refund_attempt",
         "provider_refund_id",
+        "provider_refund_idempotency_key",
         "provider_refund_requested_at",
         "provider_refund_status",
         "provider_refund_updated_at"
