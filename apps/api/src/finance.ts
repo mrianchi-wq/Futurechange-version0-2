@@ -814,6 +814,23 @@ export async function registerFinanceRoutes(
             amountPaise
           });
 
+          if (!check.valid && check.retryable) {
+            await client.query(
+              `UPDATE payment_orders
+                  SET status = 'pending_verification',
+                      provider_payment_id = $2,
+                      failure_reason = $3,
+                      updated_at = now()
+                WHERE id = $1`,
+              [order.id, request.body.providerPaymentId.trim(), check.reason ?? "Provider confirmation is pending."]
+            );
+            return {
+              verified: false,
+              pending: true,
+              reason: check.reason ?? "Provider confirmation is pending."
+            };
+          }
+
           if (!check.valid) {
             await client.query(
               `UPDATE payment_orders
@@ -1006,6 +1023,13 @@ export async function registerFinanceRoutes(
         });
 
         if (!outcome.verified) {
+          if ("pending" in outcome && outcome.pending) {
+            return reply.code(202).send({
+              verified: false,
+              status: "pending_verification",
+              reason: outcome.reason
+            });
+          }
           return reply.code(400).send({ error: outcome.reason });
         }
         return reply.send(outcome);
