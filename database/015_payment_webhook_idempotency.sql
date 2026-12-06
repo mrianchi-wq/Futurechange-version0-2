@@ -26,7 +26,8 @@ CREATE POLICY payment_webhook_events_user_isolation ON payment_webhook_events
   USING (user_id = public.current_app_user_id())
   WITH CHECK (user_id = public.current_app_user_id());
 
-GRANT SELECT, INSERT, UPDATE ON payment_webhook_events TO futurechange_app;
+GRANT SELECT, INSERT ON payment_webhook_events TO futurechange_app;
+GRANT UPDATE (processing_status, processed_at) ON payment_webhook_events TO futurechange_app;
 
 INSERT INTO schema_migrations (version)
 VALUES ('015_payment_webhook_idempotency')
