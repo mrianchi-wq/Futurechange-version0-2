@@ -892,6 +892,7 @@ export async function registerFinanceRoutes(
           await client.query(
             `UPDATE payment_orders
                 SET status = 'verified',
+                    failure_reason = NULL,
                     provider_payment_id = $2,
                     utr_or_bank_ref = $3,
                     verification_signature_valid = true,
