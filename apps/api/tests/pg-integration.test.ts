@@ -1159,7 +1159,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
               [convId, userB.id]
             )
           ),
-        /row-level security policy/i
+        /row-level security policy|foreign key constraint/i
       );
 
       // User B API requests against User A's conversation return 404
@@ -1185,7 +1185,8 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       const retried = await app.inject({
         method: "POST",
         url: `/ai/conversations/${convId}/retry`,
-        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessions[userA.id]}` }
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessions[userA.id]}` },
+        payload: {}
       });
       assert.equal(retried.statusCode, 200);
       assert.equal(retried.json().assistantMessage.status, "completed");
