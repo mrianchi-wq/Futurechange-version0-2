@@ -1048,7 +1048,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
           headers: webhookHeaders,
           payload: capturedBody
         });
-        assert.equal(firstDelivery.statusCode, 200);
+        assert.equal(firstDelivery.statusCode, 200, firstDelivery.body);
         assert.equal(firstDelivery.json().duplicate, false);
 
         const retryDelivery = await app.inject({
@@ -1057,7 +1057,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
           headers: webhookHeaders,
           payload: capturedBody
         });
-        assert.equal(retryDelivery.statusCode, 200);
+        assert.equal(retryDelivery.statusCode, 200, retryDelivery.body);
         assert.equal(retryDelivery.json().duplicate, true);
 
         const conflictingBody = JSON.stringify({
@@ -1073,7 +1073,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
           },
           payload: conflictingBody
         });
-        assert.equal(conflicting.statusCode, 409);
+        assert.equal(conflicting.statusCode, 409, conflicting.body);
 
         const lateFailureBody = JSON.stringify({
           event: "payment.failed",
@@ -1097,7 +1097,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
           },
           payload: lateFailureBody
         });
-        assert.equal(lateFailure.statusCode, 200);
+        assert.equal(lateFailure.statusCode, 200, lateFailure.body);
         const webhookOrderState = await withUserTransaction(appPool, finA.id, async client => {
           const row = await client.query<{ status: string; provider_payment_id: string | null }>(
             "SELECT status, provider_payment_id FROM payment_orders WHERE provider_order_id = $1",
