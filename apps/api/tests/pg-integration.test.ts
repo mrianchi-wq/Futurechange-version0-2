@@ -171,7 +171,12 @@ async function buildApiApp(
 }
 
 test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenant isolation, migration 013 financial ledger, and append-only audit", { skip: !DB_URL }, async t => {
-  assertDisposableTestDatabase(DB_URL!, process.env);
+  const target = assertDisposableTestDatabase(DB_URL!, process.env);
+  if (!target.isLocal && !process.env.PG_INTEGRATION_URL?.trim()) {
+    throw new Error(
+      "Refusing remote PostgreSQL integration tests when the target was inherited from DATABASE_URL. Set PG_INTEGRATION_URL explicitly to an isolated disposable test database."
+    );
+  }
 
   const adminPool = new Pool(buildPoolConfig(DB_URL!, process.env));
   await ensureSchema(adminPool);
