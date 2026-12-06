@@ -15,7 +15,7 @@ jobs:
       ALLOW_DESTRUCTIVE_REMOTE_TEST_DB: I_CONFIRM_DISPOSABLE_TEST_BRANCH
     steps:
       - name: Check out selected branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
