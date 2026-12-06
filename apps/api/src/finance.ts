@@ -2313,7 +2313,7 @@ export async function registerFinanceRoutes(
       const payloadSha256 = createHash("sha256").update(rawPayload).digest("hex");
       const eventHeader = request.headers["x-razorpay-event-id"];
       const suppliedEventId = typeof eventHeader === "string" ? eventHeader.trim() : "";
-      if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 || /[\\u0000-\\u001f\\u007f]/.test(suppliedEventId))) {
+      if (suppliedEventId && (suppliedEventId.length < 8 || suppliedEventId.length > 255 || Array.from(suppliedEventId).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) {
         return reply.code(400).send({ error: "Invalid Razorpay event ID header." });
       }
       // Razorpay's delivery ID is the primary idempotency key. The exact signed
