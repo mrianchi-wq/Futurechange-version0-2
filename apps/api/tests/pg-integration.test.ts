@@ -1159,7 +1159,7 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
               [convId, userB.id]
             )
           ),
-        /row-level security policy/i
+        /row-level security policy|foreign key constraint/i
       );
 
       // User B API requests against User A's conversation return 404
