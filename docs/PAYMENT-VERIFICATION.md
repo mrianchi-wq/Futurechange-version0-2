@@ -72,3 +72,30 @@ When the API reports `sandbox_simulation_enabled: true`, the page offers only th
 - Live payments require independent security review, production secret configuration, reconciliation tests, and explicit Master Owner release approval.
 
 Do not enable live payments or deploy this branch as production billing until every release gate is closed.
+
+
+## RazorpayX payouts and beneficiary verification
+
+The server-side RazorpayX adapter is implemented in `apps/api/src/razorpayx-provider.ts`. It uses RazorpayX Contacts, Fund Accounts, Account Validations and Payout APIs. The Master Owner withdrawal-processing endpoint now has a `submit_payout` action: it requires an already verified beneficiary with a stored provider fund-account ID, reserves a stable idempotency key and payload hash before calling the provider, submits or fetches the same payout on retry, and settles the double-entry ledger only when the provider returns `processed` with a UTR. Provider-confirmed failed/rejected/cancelled/reversed states trigger a compensating wallet-credit entry. Payout creation uses the documented `X-Payout-Idempotency` header; retries reuse the same key and exact amount/beneficiary/mode payload.
+
+Required server-only secrets/configuration:
+- `RAZORPAYX_KEY_ID`
+- `RAZORPAYX_KEY_SECRET`
+- `RAZORPAYX_SOURCE_ACCOUNT_NUMBER` (RazorpayX Customer Identifier or supported current-account source number, as specified for the merchant's activated product)
+- `RAZORPAYX_WEBHOOK_SECRET`
+- `RAZORPAYX_LIVE_PAYOUTS_ENABLED=true` (explicit owner-controlled activation gate)
+- `RAZORPAYX_LIVE_VALIDATION_ENABLED=true` (explicit owner-controlled activation gate)\n- `RAZORPAYX_ACCOUNT_VALIDATION_PRODUCT=razorpayx_lite` (required only for the legacy Lite validation endpoint; do not set for a new merchant unless Razorpay explicitly activates that product)
+
+These values must be stored only in the production secret manager. Never put them in browser/Vite variables, commit them, or send them in chat. The adapter remains unavailable when any required credential is missing, and outbound live payouts/validations remain disabled unless their separate activation flag is explicitly enabled.
+
+Important provider eligibility constraints:
+- RazorpayX payout APIs require the merchant's approved RazorpayX product, funding source and IP allowlisting. A payout is not complete when it is merely created: FutureChange must wait for a provider terminal status and provider UTR before settling the wallet hold.
+- Razorpay's published legacy Account Validation API states that it is not available in test mode and that the legacy flow is limited to RazorpayX Lite. Its documentation also says RazorpayX Lite is not available to new merchants. New merchants must confirm the supported account-validation product and endpoint during onboarding; FutureChange must not infer that current-account onboarding automatically enables the legacy endpoint.
+- The documented penny-drop flow can move a real small amount from the business funding source. The user must be told about any real verification transfer and the applicable fee before initiating it.
+- A provider validation transaction with status `completed` is not by itself proof that an account is valid. FutureChange must inspect `validation_results.account_status`, the registered name and the name-match result before marking a beneficiary verified.
+
+The schema migration `017_razorpayx_payout_reconciliation.sql` adds provider reference fields, payout idempotency tracking, provider webhook event storage and reconciliation run/discrepancy tables. It does not itself enable transfers or mark any beneficiary verified. The `submit_payout` action still cannot run until a beneficiary has a provider fund-account ID and verified status, the server secrets are provisioned, the source IP is allowlisted and the explicit live payout gate is enabled.
+
+## Reconciliation and payout state rules
+
+Provider webhooks must be signature-verified and deduplicated by provider event ID. Payouts in `queued`, `pending` or `processing` remain unsettled. Only a provider-confirmed terminal `processed` state with matching payout ID, amount, currency and UTR can settle a withdrawal. `reversed`, `failed`, `rejected` or `cancelled` require a verified provider state before reversing the wallet hold. The signed webhook endpoint `POST /finance/webhooks/razorpayx` now deduplicates provider events, checks the event against the stored withdrawal amount/reference/beneficiary, rejects stale or conflicting transitions, and posts settlement or reversal ledger entries only for matching provider-confirmed statuses. A scheduled reconciliation worker and live provider-account webhook delivery test are still required before this is production-complete.

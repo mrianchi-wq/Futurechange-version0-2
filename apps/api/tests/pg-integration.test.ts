@@ -45,7 +45,8 @@ const MIGRATIONS = [
   "013_financial_system.sql",
   "014_ai_chatbot.sql",
   "015_payment_webhook_idempotency.sql",
-  "016_financial_provider_refunds.sql"
+  "016_financial_provider_refunds.sql",
+  "017_razorpayx_payout_reconciliation.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -117,7 +118,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '017_razorpayx_payout_reconciliation' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
@@ -1226,22 +1227,34 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         else process.env.RAZORPAY_WEBHOOK_SECRET = previousGatewayEnv.webhookSecret;
       }
 
+      // Seed a provider payout event for Finance User A; User B must not read it through RLS.
+      await withUserTransaction(appPool, finA.id, async client => {
+        await client.query(
+          `INSERT INTO financial_provider_webhook_events
+             (user_id, provider, provider_event_id, payload_sha256, event_type, payload)
+           VALUES ($1, 'razorpayx', 'evt_finance_a_payout_0001', $2, 'payout.queued', $3::jsonb)`,
+          [finA.id, "a".repeat(64), JSON.stringify({ payout_id: "pout_finance_a_0001", status: "queued" })]
+        );
+      });
+
       // Finance User B cannot view User A's financial ledger, bank accounts, payment orders, or webhook inbox under RLS.
       const crossTenantCounts = await withUserTransaction(appPool, finB.id, async client => {
-        const [banks, orders, entries, webhookEvents] = await Promise.all([
+        const [banks, orders, entries, webhookEvents, providerWebhookEvents] = await Promise.all([
           client.query("SELECT id FROM user_bank_accounts"),
           client.query("SELECT id FROM payment_orders"),
           client.query("SELECT id FROM financial_ledger_entries"),
-          client.query("SELECT id FROM payment_webhook_events")
+          client.query("SELECT id FROM payment_webhook_events"),
+          client.query("SELECT id FROM financial_provider_webhook_events")
         ]);
         return {
           banks: banks.rowCount ?? 0,
           orders: orders.rowCount ?? 0,
           entries: entries.rowCount ?? 0,
-          webhookEvents: webhookEvents.rowCount ?? 0
+          webhookEvents: webhookEvents.rowCount ?? 0,
+          providerWebhookEvents: providerWebhookEvents.rowCount ?? 0
         };
       });
-      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0 });
+      assert.deepEqual(crossTenantCounts, { banks: 0, orders: 0, entries: 0, webhookEvents: 0, providerWebhookEvents: 0 });
 
       // Ordinary user denied /owner/finance/overview; Master Owner granted billing operator oversight
       const userOwnerDenied = await app.inject({
@@ -1337,6 +1350,46 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         "provider_refund_status",
         "provider_refund_updated_at"
       ]);
+
+      const razorpayXMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '017_razorpayx_payout_reconciliation' LIMIT 1"
+      );
+      assert.equal(razorpayXMigration.rowCount, 1);
+      const providerTablesRls = await adminPool.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `SELECT relname, relrowsecurity, relforcerowsecurity
+           FROM pg_class
+          WHERE oid IN (
+            'public.financial_provider_webhook_events'::regclass,
+            'public.financial_reconciliation_runs'::regclass,
+            'public.financial_reconciliation_items'::regclass
+          )`
+      );
+      assert.equal(providerTablesRls.rowCount, 3);
+      assert.equal(providerTablesRls.rows.every(row => row.relrowsecurity && row.relforcerowsecurity), true);
+      const payoutColumns = await adminPool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'withdrawal_requests'
+            AND column_name IN ('provider_payout_id','provider_payout_status','provider_payout_idempotency_key','provider_payout_attempt','provider_payout_updated_at','provider_payout_payload_hash')`
+      );
+      assert.deepEqual(payoutColumns.rows.map(row => row.column_name).sort(), [
+        "provider_payout_attempt",
+        "provider_payout_id",
+        "provider_payout_idempotency_key",
+        "provider_payout_payload_hash",
+        "provider_payout_status",
+        "provider_payout_updated_at"
+      ]);
+
+      const webhookOwnerColumn = await adminPool.query(
+        `SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'financial_provider_webhook_events'
+            AND column_name = 'user_id'`
+      );
+      assert.equal(webhookOwnerColumn.rowCount, 1);
+      const withdrawalOwnerLookup = await adminPool.query(
+        "SELECT to_regprocedure('public.lookup_withdrawal_owner(text)') AS fn"
+      );
+      assert.equal(withdrawalOwnerLookup.rows[0]?.fn, "lookup_withdrawal_owner(text)");
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(
