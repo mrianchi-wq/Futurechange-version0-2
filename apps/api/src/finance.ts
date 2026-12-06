@@ -1926,7 +1926,7 @@ export async function registerFinanceRoutes(
         await withUserTransaction(pool, owner.id, async client => {
           await client.query(
             `UPDATE payment_orders
-                SET status = CASE WHEN $2 = 'pending' THEN 'refund_pending' ELSE status END,
+                SET status = CASE WHEN $2 = 'pending' THEN 'refund_pending' WHEN $2 = 'failed' THEN 'verified' ELSE status END,
                     provider_refund_id = $3,
                     provider_refund_status = $2,
                     provider_refund_requested_at = coalesce(provider_refund_requested_at, now()),
