@@ -1909,7 +1909,7 @@ export async function registerFinanceRoutes(
               provider: initialOrder.provider,
               providerPaymentId: initialOrder.provider_payment_id,
               amountPaise: Number(initialOrder.amount_paise),
-              idempotencyKey: `fc_refund_${initialOrder.id.replace(/-/g, "")}`
+              idempotencyKey: `fcr_${initialOrder.id.replace(/-/g, "")}`
             });
       } catch (error) {
         request.log.error({ err: error, paymentOrderId: initialOrder.id }, "Razorpay refund request or lookup failed");
