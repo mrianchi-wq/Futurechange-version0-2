@@ -44,7 +44,8 @@ const MIGRATIONS = [
   "012_rls_policy_fixes.sql",
   "013_financial_system.sql",
   "014_ai_chatbot.sql",
-  "015_payment_webhook_idempotency.sql"
+  "015_payment_webhook_idempotency.sql",
+  "016_financial_provider_refunds.sql"
 ] as const;
 
 function parseCookies(setCookieHeader: string | string[] | undefined): Record<string, string> {
@@ -116,7 +117,7 @@ async function ensureSchema(adminPool: Pool): Promise<void> {
   );
   if (migrationsTbl.rows[0]?.tbl) {
     const latest = await adminPool.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '015_payment_webhook_idempotency' LIMIT 1"
+      "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
     );
     if (latest.rowCount) return;
   }
@@ -987,6 +988,44 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
       assert.equal(storedBank.rows[0].account_number_encrypted.includes("123456789012"), false);
       assert.match(storedBank.rows[0].account_number_hash, /^[a-f0-9]{64}$/);
 
+      const bankId = (await adminPool.query<{ id: string }>(
+        "SELECT id FROM user_bank_accounts WHERE user_id = $1 LIMIT 1",
+        [finA.id]
+      )).rows[0].id;
+      const bankVerify = await app.inject({
+        method: "POST",
+        url: `/finance/bank-accounts/${bankId}/verify`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: {}
+      });
+      assert.equal(bankVerify.statusCode, 503);
+      const bankStillPending = await adminPool.query<{ verification_status: string }>(
+        "SELECT verification_status FROM user_bank_accounts WHERE id = $1",
+        [bankId]
+      );
+      assert.equal(bankStillPending.rows[0]?.verification_status, "pending");
+
+      const upiCreate = await app.inject({
+        method: "POST",
+        url: "/finance/upi-accounts",
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: { upiId: "financeusera@okaxis", accountHolderName: "Finance User A", isPrimary: true }
+      });
+      assert.equal(upiCreate.statusCode, 201, upiCreate.body);
+      const upiId = upiCreate.json().upiAccount.id as string;
+      const upiVerify = await app.inject({
+        method: "POST",
+        url: `/finance/upi-accounts/${upiId}/verify`,
+        headers: { "x-requested-with": "FutureChangeWeb", cookie: `fc_session=${sessionTokens[finA.id]}` },
+        payload: {}
+      });
+      assert.equal(upiVerify.statusCode, 503);
+      const upiStillPending = await adminPool.query<{ verification_status: string }>(
+        "SELECT verification_status FROM user_upi_accounts WHERE id = $1",
+        [upiId]
+      );
+      assert.equal(upiStillPending.rows[0]?.verification_status, "pending");
+
       const orderRes = await app.inject({
         method: "POST",
         url: "/finance/payments/orders",
@@ -1281,6 +1320,23 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
             AND indexdef ILIKE '%UNIQUE%provider%payload_sha256%'`
       );
       assert.equal(Number(webhookPayloadUnique.rows[0]?.count ?? 0) >= 1, true);
+      const refundMigration = await adminPool.query(
+        "SELECT 1 FROM schema_migrations WHERE version = '016_financial_provider_refunds' LIMIT 1"
+      );
+      assert.equal(refundMigration.rowCount, 1);
+      const refundColumns = await adminPool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'payment_orders'
+            AND column_name IN ('provider_refund_id', 'provider_refund_status', 'provider_refund_idempotency_key', 'provider_refund_attempt', 'provider_refund_requested_at', 'provider_refund_updated_at')`
+      );
+      assert.deepEqual(refundColumns.rows.map(row => row.column_name).sort(), [
+        "provider_refund_attempt",
+        "provider_refund_id",
+        "provider_refund_idempotency_key",
+        "provider_refund_requested_at",
+        "provider_refund_status",
+        "provider_refund_updated_at"
+      ]);
 
       // 2. Seed two isolated users with sessions and personal vault resumes
       const usersRes = await adminPool.query<{ id: string }>(

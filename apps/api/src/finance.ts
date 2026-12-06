@@ -23,7 +23,7 @@ import {
   normalizeUpiId,
   resolveIndianBankFromIfsc
 } from "./financial-crypto.js";
-import { createPaymentGatewayProvider, type PaymentGatewayProvider } from "./payment-gateway.js";
+import { createPaymentGatewayProvider, type PaymentGatewayProvider, type ProviderRefundResult } from "./payment-gateway.js";
 import { withUserTransaction } from "./tenant-context.js";
 
 const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
@@ -1195,91 +1195,18 @@ export async function registerFinanceRoutes(
     }
   );
 
-  // 7. Verify Indian bank account (sandbox penny-drop / live adapter)
+  // 7. Bank ownership verification is fail-closed until a real RazorpayX/approved
+  // verification adapter is configured and provider-confirmed results are persisted.
+  // Synthetic sandbox references must never mark a beneficiary as verified.
   app.post<{ Params: { id: string } }>(
     "/finance/bank-accounts/:id/verify",
     { config: { rateLimit: { max: 15, timeWindow: "1 hour" } } },
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-      if (gateway.isBankVerificationConfigured() === false && process.env.NODE_ENV === "production") {
-        return reply.code(503).send({ error: "Live bank verification provider is not configured." });
-      }
-
-      const result = await withUserTransaction(pool, user.id, async client => {
-        const res = await client.query<{
-          id: string;
-          account_holder_name: string;
-          ifsc_code: string;
-          account_number_hash: string;
-          verification_status: string;
-        }>(
-          `SELECT id, account_holder_name, ifsc_code, account_number_hash, verification_status
-             FROM user_bank_accounts
-            WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
-            FOR UPDATE`,
-          [request.params.id, user.id]
-        );
-        const bank = res.rows[0];
-        if (!bank) return { status: 404 as const, error: "Bank account not found." };
-
-        const conflicts = await client.query(
-          "SELECT 1 FROM public.detect_shared_financial_identity($1, NULL, $2, NULL) LIMIT 1",
-          [user.id, bank.account_number_hash]
-        );
-        if (conflicts.rowCount) {
-          await client.query(
-            "UPDATE user_bank_accounts SET verification_status = 'rejected', updated_at = now() WHERE id = $1",
-            [bank.id]
-          );
-          await recordFraudAlert(client, {
-            userId: user.id,
-            severity: "high",
-            alertType: "shared_payout_instrument",
-            referenceType: "user_bank_account",
-            referenceId: bank.id,
-            summary: "Rejected automatic bank verification because the account number matches another user."
-          });
-          return {
-            status: 409 as const,
-            error: "Bank account flagged for shared-instrument review and cannot be verified automatically."
-          };
-        }
-
-        const verificationRef = `SBXPD_${randomBytes(6).toString("hex").toUpperCase()}`;
-        const updated = await client.query(
-          `UPDATE user_bank_accounts
-              SET verification_status = 'verified',
-                  verification_mode = $2,
-                  verification_ref = $3,
-                  verified_holder_name = account_holder_name,
-                  penny_drop_amount_paise = 100,
-                  verified_at = now(),
-                  updated_at = now()
-            WHERE id = $1
-            RETURNING id, account_holder_name, ifsc_code, bank_name, branch_name, account_number_last4,
-                      verification_status, verification_mode, verification_ref, verified_holder_name, verified_at, is_primary, created_at`,
-          [bank.id, gateway.isBankVerificationConfigured() ? "live" : "sandbox", verificationRef]
-        );
-        await client.query(
-          `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome)
-           VALUES ($1, 'finance.bank_account.verified', 'user_bank_account', $2, 'success')`,
-          [user.id, bank.id]
-        );
-        const row = updated.rows[0];
-        return {
-          status: 200 as const,
-          bankAccount: {
-            ...row,
-            masked_account_number: maskBankAccountNumber(row.account_number_last4)
-          }
-        };
+      return reply.code(503).send({
+        error: "Bank ownership verification is unavailable until an approved live verification provider is configured. This account remains unverified and cannot receive withdrawals."
       });
-
-      if (result.status !== 200) {
-        return reply.code(result.status).send({ error: result.error });
-      }
-      return reply.send({ bankAccount: result.bankAccount });
     }
   );
 
@@ -1389,51 +1316,17 @@ export async function registerFinanceRoutes(
     }
   );
 
+  // UPI beneficiary ownership must be confirmed by a real provider response.
+  // Format validation and a synthetic reference are not proof of ownership.
   app.post<{ Params: { id: string } }>(
     "/finance/upi-accounts/:id/verify",
     { config: { rateLimit: { max: 15, timeWindow: "1 hour" } } },
     async (request, reply) => {
       const user = await loadSession(pool, request);
       if (!user) return reply.code(401).send({ error: "Authentication required." });
-
-      const result = await withUserTransaction(pool, user.id, async client => {
-        const res = await client.query<{ id: string; upi_hash: string }>(
-          "SELECT id, upi_hash FROM user_upi_accounts WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE",
-          [request.params.id, user.id]
-        );
-        const upi = res.rows[0];
-        if (!upi) return { status: 404 as const, error: "UPI account not found." };
-
-        const conflicts = await client.query(
-          "SELECT 1 FROM public.detect_shared_financial_identity($1, NULL, NULL, $2) LIMIT 1",
-          [user.id, upi.upi_hash]
-        );
-        if (conflicts.rowCount) {
-          await client.query(
-            "UPDATE user_upi_accounts SET verification_status = 'rejected', updated_at = now() WHERE id = $1",
-            [upi.id]
-          );
-          return {
-            status: 409 as const,
-            error: "UPI ID flagged for shared-instrument review and cannot be verified automatically."
-          };
-        }
-
-        const verificationRef = `SBXUPI_${randomBytes(6).toString("hex").toUpperCase()}`;
-        const updated = await client.query(
-          `UPDATE user_upi_accounts
-              SET verification_status = 'verified', verification_ref = $2, verified_at = now(), updated_at = now()
-            WHERE id = $1
-            RETURNING id, upi_id, account_holder_name, verification_status, verification_mode, verification_ref, verified_at, is_primary, created_at`,
-          [upi.id, verificationRef]
-        );
-        return { status: 200 as const, upiAccount: updated.rows[0] };
+      return reply.code(503).send({
+        error: "UPI ownership verification is unavailable until an approved live verification provider is configured. This UPI ID remains unverified and cannot receive withdrawals."
       });
-
-      if (result.status !== 200) {
-        return reply.code(result.status).send({ error: result.error });
-      }
-      return reply.send({ upiAccount: result.upiAccount });
     }
   );
 
@@ -1980,6 +1873,134 @@ export async function registerFinanceRoutes(
       const owner = await loadSession(pool, request);
       if (!owner) return reply.code(401).send({ error: "Authentication required." });
 
+      // Ask the payment provider to execute or reconcile the refund before touching
+      // the internal ledger. Reuse the same idempotency key for safe retries.
+      const initialOrder = await withUserTransaction(pool, owner.id, async client => {
+        const result = await client.query<{
+          id: string;
+          user_id: string;
+          order_kind: PaymentOrderKind;
+          amount_paise: string;
+          status: string;
+          provider: PaymentProvider;
+          provider_payment_id: string | null;
+          provider_refund_id: string | null;
+        }>(
+          `SELECT id, user_id, order_kind, amount_paise::text, status, provider,
+                  provider_payment_id, provider_refund_id
+             FROM payment_orders WHERE id = $1`,
+          [request.params.id]
+        );
+        return result.rows[0] ?? null;
+      });
+      if (!initialOrder) return reply.code(404).send({ error: "Payment order not found." });
+      if (initialOrder.status !== "verified" && initialOrder.status !== "refund_pending") {
+        return reply.code(409).send({ error: `Only verified or pending-refund payments can be refunded (current status: ${initialOrder.status}).` });
+      }
+      if (initialOrder.provider !== "razorpay_sandbox" || !initialOrder.provider_payment_id) {
+        return reply.code(503).send({ error: "A real Razorpay payment ID is required. Synthetic sandbox and unsupported-provider refunds are disabled." });
+      }
+
+      const refundState = await withUserTransaction(pool, owner.id, async client => {
+        const locked = await client.query<{
+          status: string;
+          provider_refund_id: string | null;
+          provider_refund_status: string | null;
+          provider_refund_idempotency_key: string | null;
+          provider_refund_attempt: number;
+        }>(
+          `SELECT status, provider_refund_id, provider_refund_status,
+                  provider_refund_idempotency_key, provider_refund_attempt
+             FROM payment_orders WHERE id = $1 FOR UPDATE`,
+          [initialOrder.id]
+        );
+        const current = locked.rows[0];
+        if (!current || (current.status !== "verified" && current.status !== "refund_pending")) return null;
+
+        let idempotencyKey = current.provider_refund_idempotency_key;
+        let refundId = current.provider_refund_id;
+        if (!idempotencyKey || current.provider_refund_status === "failed") {
+          idempotencyKey = `fcr_${randomUUID().replace(/-/g, "")}`;
+          refundId = null;
+          await client.query(
+            `UPDATE payment_orders
+                SET status = 'refund_pending',
+                    provider_refund_id = NULL,
+                    provider_refund_status = 'pending',
+                    provider_refund_idempotency_key = $2,
+                    provider_refund_attempt = provider_refund_attempt + 1,
+                    provider_refund_requested_at = now(),
+                    provider_refund_updated_at = now(),
+                    updated_at = now()
+              WHERE id = $1`,
+            [initialOrder.id, idempotencyKey]
+          );
+        }
+        return { idempotencyKey, refundId };
+      });
+      if (!refundState) {
+        return reply.code(409).send({ error: "Payment changed while the refund was being prepared. Refresh the financial record and retry." });
+      }
+
+      let providerRefund: ProviderRefundResult;
+      try {
+        providerRefund = refundState.refundId
+          ? await gateway.fetchRefund(refundState.refundId)
+          : await gateway.refundPayment({
+              provider: initialOrder.provider,
+              providerPaymentId: initialOrder.provider_payment_id,
+              amountPaise: Number(initialOrder.amount_paise),
+              idempotencyKey: refundState.idempotencyKey
+            });
+      } catch (error) {
+        request.log.error({ err: error, paymentOrderId: initialOrder.id }, "Razorpay refund request or lookup failed");
+        return reply.code(502).send({ error: "Razorpay has not confirmed the refund request. No ledger reversal or subscription cancellation was recorded; retry safely." });
+      }
+
+      if (providerRefund.paymentId !== initialOrder.provider_payment_id ||
+          providerRefund.amountPaise !== Number(initialOrder.amount_paise)) {
+        request.log.error({ paymentOrderId: initialOrder.id, providerRefundId: providerRefund.refundId }, "Razorpay refund response mismatch");
+        return reply.code(502).send({ error: "Razorpay refund details did not match the original payment. The payment remains unchanged for manual review." });
+      }
+
+      if (providerRefund.status !== "processed") {
+        await withUserTransaction(pool, owner.id, async client => {
+          await client.query(
+            `UPDATE payment_orders
+                SET status = CASE WHEN $2 = 'pending' THEN 'refund_pending' WHEN $2 = 'failed' THEN 'verified' ELSE status END,
+                    provider_refund_id = $3,
+                    provider_refund_status = $2,
+                    provider_refund_requested_at = coalesce(provider_refund_requested_at, now()),
+                    provider_refund_updated_at = now(),
+                    updated_at = now()
+              WHERE id = $1 AND status IN ('verified', 'refund_pending')`,
+            [initialOrder.id, providerRefund.status, providerRefund.refundId]
+          );
+          await client.query(
+            `INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata)
+             VALUES ($1, 'finance.payment.refund_provider_update', 'payment_order', $2, $3, $4::jsonb)`,
+            [owner.id, initialOrder.id, providerRefund.status === "pending" ? "pending" : "failure",
+             JSON.stringify({ providerRefundId: providerRefund.refundId, providerStatus: providerRefund.status })]
+          );
+        });
+        if (providerRefund.status === "pending") {
+          return reply.code(202).send({
+            refunded: false,
+            pending: true,
+            orderId: initialOrder.id,
+            providerRefundId: providerRefund.refundId,
+            message: "Razorpay accepted the refund but has not confirmed completion. The ledger and subscription remain unchanged until reconciliation confirms it."
+          });
+        }
+        return reply.code(502).send({
+          refunded: false,
+          pending: false,
+          orderId: initialOrder.id,
+          providerRefundId: providerRefund.refundId,
+          error: "Razorpay reports that the refund failed. No ledger reversal or subscription cancellation was recorded."
+        });
+      }
+
       try {
         const res = await withUserTransaction(pool, owner.id, async client => {
           const orderRes = await client.query<{
@@ -1989,14 +2010,28 @@ export async function registerFinanceRoutes(
             amount_paise: string;
             status: string;
             provider_order_id: string;
+            provider_refund_id: string | null;
           }>(
-            "SELECT id, user_id, order_kind, amount_paise::text, status, provider_order_id FROM payment_orders WHERE id = $1 FOR UPDATE",
+            "SELECT id, user_id, order_kind, amount_paise::text, status, provider_order_id, provider_refund_id FROM payment_orders WHERE id = $1 FOR UPDATE",
             [request.params.id]
           );
           const order = orderRes.rows[0];
           if (!order) throw Object.assign(new Error("Payment order not found."), { statusCode: 404 });
-          if (order.status !== "verified") {
-            throw Object.assign(new Error(`Only verified payments can be refunded (current status: ${order.status}).`), { statusCode: 409 });
+          if (order.status !== "verified" && order.status !== "refund_pending") {
+            throw Object.assign(new Error(`Only verified or pending-refund payments can be refunded (current status: ${order.status}).`), { statusCode: 409 });
+          }
+          if (order.provider_refund_id && order.provider_refund_id !== providerRefund.refundId) {
+            throw Object.assign(new Error("A different provider refund is already associated with this payment."), { statusCode: 409 });
+          }
+          if (!order.provider_refund_id) {
+            await client.query(
+              `UPDATE payment_orders
+                  SET provider_refund_id = $2, provider_refund_status = 'processed',
+                      provider_refund_requested_at = coalesce(provider_refund_requested_at, now()),
+                      provider_refund_updated_at = now(), updated_at = now()
+                WHERE id = $1`,
+              [order.id, providerRefund.refundId]
+            );
           }
 
           const amountPaise = Number(order.amount_paise);
@@ -2028,7 +2063,7 @@ export async function registerFinanceRoutes(
               ]
             });
             await client.query(
-              "UPDATE payment_orders SET status = 'reversed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
+              "UPDATE payment_orders SET status = 'reversed', provider_refund_status = 'processed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
               [order.id, refundTx]
             );
             return { refunded: true, orderId: order.id, referralClawedBackPaise: 0 };
@@ -2049,7 +2084,7 @@ export async function registerFinanceRoutes(
           });
 
           await client.query(
-            "UPDATE payment_orders SET status = 'refunded', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
+            "UPDATE payment_orders SET status = 'refunded', provider_refund_status = 'processed', refund_ledger_transaction_id = $2, refunded_at = now(), updated_at = now() WHERE id = $1",
             [order.id, refundTx]
           );
           await client.query(

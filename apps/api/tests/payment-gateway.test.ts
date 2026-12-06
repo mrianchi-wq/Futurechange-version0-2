@@ -322,6 +322,81 @@ test("production refuses synthetic sandbox order creation without a live provide
   });
 });
 
+test("Razorpay refund API is idempotent and validates provider response", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "sandbox",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-test-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-test-webhook-secret"
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; idempotency: string | null }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        idempotency: new Headers(init?.headers).get("X-Refund-Idempotency")
+      });
+      return new Response(JSON.stringify({
+        id: "rfnd_test123456",
+        payment_id: "pay_test_123",
+        amount: 10000,
+        currency: "INR",
+        status: "processed"
+      }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const gateway = createPaymentGatewayProvider();
+      const refund = await gateway.refundPayment({
+        provider: "razorpay_sandbox",
+        providerPaymentId: "pay_test_123",
+        amountPaise: 10000,
+        idempotencyKey: "fc_refund_order123"
+      });
+      assert.deepEqual(refund, {
+        refundId: "rfnd_test123456",
+        paymentId: "pay_test_123",
+        amountPaise: 10000,
+        status: "processed"
+      });
+      assert.equal(calls[0]?.url, "https://api.razorpay.com/v1/payments/pay_test_123/refund");
+      assert.equal(calls[0]?.method, "POST");
+      assert.equal(calls[0]?.idempotency, "fc_refund_order123");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test("Razorpay refund adapter rejects invalid idempotency keys and synthetic providers", async () => {
+  await withEnv({
+    PAYMENT_GATEWAY_MODE: "sandbox",
+    RAZORPAY_KEY_ID: "rzp_test_key",
+    RAZORPAY_KEY_SECRET: "razorpay-test-secret",
+    RAZORPAY_WEBHOOK_SECRET: "razorpay-test-webhook-secret"
+  }, async () => {
+    const gateway = createPaymentGatewayProvider();
+    await assert.rejects(
+      gateway.refundPayment({
+        provider: "razorpay_sandbox",
+        providerPaymentId: "pay_test_123",
+        amountPaise: 10000,
+        idempotencyKey: "bad:key"
+      }),
+      /Refund idempotency key/
+    );
+    await assert.rejects(
+      gateway.refundPayment({
+        provider: "cashfree_sandbox",
+        providerPaymentId: "pay_test_123",
+        amountPaise: 10000,
+        idempotencyKey: "fc_refund_order123"
+      }),
+      /unavailable for synthetic or unsupported/
+    );
+  });
+});
+
 test("unknown payment gateway mode is rejected instead of silently falling back to sandbox", async () => {
   await withEnv({ PAYMENT_GATEWAY_MODE: "production-live-ish" }, async () => {
     assert.throws(
