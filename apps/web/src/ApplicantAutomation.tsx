@@ -154,6 +154,10 @@ export default function ApplicantAutomation({
       setError("Add at least one job title, location, approved source and profile version.");
       return;
     }
+    if (workModes.length === 0) {
+      setError("Select at least one work mode: remote, hybrid or on-site.");
+      return;
+    }
     if (dailyLimit > weeklyLimit) {
       setError("Your daily application limit cannot exceed your weekly limit.");
       return;

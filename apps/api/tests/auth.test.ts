@@ -1142,10 +1142,14 @@ test("Master Owner enrollment verifies initial email OTP when configured and blo
   let challengeConsumed = false;
   let emailVerifiedOnInsert = false;
   let pinInserted = false;
+  let recoveryCodeInserts = 0;
 
   const clientQuery = async (sql: string, params?: unknown[]) => {
     if (sql.includes("SELECT 1 FROM platform_roles WHERE role = 'master_owner'")) {
       return ownerCreated ? { rows: [{ "?column?": 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("SELECT 1 FROM app_users WHERE lower(email)")) {
+      return { rows: [], rowCount: 0 };
     }
     if (sql.includes("INSERT INTO owner_identity_challenges")) {
       storedChallengeHash = String(params?.[1] ?? "");
@@ -1171,6 +1175,11 @@ test("Master Owner enrollment verifies initial email OTP when configured and blo
     }
     if (sql.includes("INSERT INTO owner_security_credentials")) {
       pinInserted = true;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO owner_password_recovery_codes")) {
+      recoveryCodeInserts += 1;
+      assert.match(String(params?.[1]), /^[a-f0-9]{64}$/);
       return { rows: [], rowCount: 1 };
     }
     return { rows: [], rowCount: 1 };
@@ -1224,6 +1233,8 @@ test("Master Owner enrollment verifies initial email OTP when configured and blo
     assert.equal(setupOk.statusCode, 201);
     assert.equal(setupOk.json().emailVerified, true);
     assert.equal(setupOk.json().pinConfigured, true);
+    assert.equal(setupOk.json().recoveryCodes.length, 10);
+    assert.equal(recoveryCodeInserts, 10);
     assert.equal(emailVerifiedOnInsert, true);
     assert.equal(pinInserted, true);
 
@@ -1563,6 +1574,232 @@ test("Owner contact-change endpoints return 503 honestly when email or SMS deliv
     });
     assert.equal(smsRes.statusCode, 503);
   } finally {
+    await app.close();
+  }
+});
+
+test("Tokenless preview enrollment requires PIN + generates 10 recovery codes, locks afterward, and stays blocked in production", async () => {
+  const prevToken = process.env.OWNER_SETUP_TOKEN;
+  const prevTokenAlt = process.env.OWNERSETUPTOKEN;
+  const prevEnv = process.env.NODE_ENV;
+  delete process.env.OWNER_SETUP_TOKEN;
+  delete process.env.OWNERSETUPTOKEN;
+  process.env.NODE_ENV = "development";
+
+  let ownerCreated = false;
+  let workspaceCreated = false;
+  const insertedRecoveryHashes: string[] = [];
+
+  const poolStub = {
+    query: async (sql: string) => {
+      if (sql.includes("AS enrolled")) {
+        return { rows: [{ enrolled: ownerCreated }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    connect: async () => ({
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("SELECT 1 FROM platform_roles WHERE role = 'master_owner'")) {
+          return ownerCreated ? { rows: [{ "?column?": 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("SELECT 1 FROM app_users WHERE lower(email)")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("INSERT INTO workspaces")) {
+          workspaceCreated = true;
+        }
+        if (sql.includes("INSERT INTO app_users")) {
+          ownerCreated = true;
+          return { rows: [{ id: "00000000-0000-4000-8000-000000000099" }], rowCount: 1 };
+        }
+        if (sql.includes("INSERT INTO owner_password_recovery_codes")) {
+          insertedRecoveryHashes.push(String(params?.[1]));
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      release: () => undefined
+    })
+  } as unknown as Pool;
+
+  const app = Fastify({ logger: false });
+  await app.register(rateLimit, { global: false, hook: "preHandler" });
+  await registerAuthRoutes(app, poolStub);
+
+  try {
+    const beforeStatus = await app.inject({ method: "GET", url: "/auth/owner/enrollment/status" });
+    assert.equal(beforeStatus.statusCode, 200);
+    assert.deepEqual(beforeStatus.json(), {
+      ownerEnrolled: false,
+      setupTokenRequired: false,
+      enrollmentAvailable: true,
+      emailDeliveryConfigured: false,
+      smsDeliveryConfigured: false
+    });
+
+    // Missing PIN must be rejected
+    const missingPin = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      payload: {
+        email: "owner.preview@example.com",
+        displayName: "Master Owner",
+        password: "Owner-Preview-Strong-Password!2026"
+      }
+    });
+    assert.equal(missingPin.statusCode, 400);
+
+    // Valid tokenless preview enrollment succeeds and creates 10 recovery codes without any customer workspace
+    const ok = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      payload: {
+        email: "owner.preview@example.com",
+        displayName: "Master Owner",
+        password: "Owner-Preview-Strong-Password!2026",
+        initialPin: "654321",
+        confirmInitialPin: "654321"
+      }
+    });
+    assert.equal(ok.statusCode, 201);
+    assert.equal(ok.json().user.role, "master_owner");
+    assert.equal(ok.json().pinConfigured, true);
+    assert.equal(ok.json().recoveryCodes.length, 10);
+    assert.equal(insertedRecoveryHashes.length, 10);
+    assert.equal(workspaceCreated, false);
+
+    // Status reflects permanently locked enrollment
+    const afterStatus = await app.inject({ method: "GET", url: "/auth/owner/enrollment/status" });
+    assert.equal(afterStatus.statusCode, 200);
+    assert.equal(afterStatus.json().ownerEnrolled, true);
+    assert.equal(afterStatus.json().enrollmentAvailable, false);
+
+    // Further enrollment is blocked with 409
+    const secondAttempt = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      payload: {
+        email: "second@example.com",
+        displayName: "Second",
+        password: "Another-Strong-Password!2026",
+        initialPin: "112233",
+        confirmInitialPin: "112233"
+      }
+    });
+    assert.equal(secondAttempt.statusCode, 409);
+
+    // Production without OWNER_SETUP_TOKEN must return 503
+    ownerCreated = false;
+    process.env.NODE_ENV = "production";
+    const prodBlocked = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      remoteAddress: "198.51.100.2",
+      payload: {
+        email: "prod.owner@example.com",
+        displayName: "Master Owner",
+        password: "Owner-Prod-Strong-Password!2026",
+        initialPin: "654321",
+        confirmInitialPin: "654321"
+      }
+    });
+    assert.equal(prodBlocked.statusCode, 503);
+  } finally {
+    if (prevToken === undefined) delete process.env.OWNER_SETUP_TOKEN;
+    else process.env.OWNER_SETUP_TOKEN = prevToken;
+    if (prevTokenAlt === undefined) delete process.env.OWNERSETUPTOKEN;
+    else process.env.OWNERSETUPTOKEN = prevTokenAlt;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+    await app.close();
+  }
+});
+
+test("Customer and Master Owner sessions cannot be mixed on owner or customer auth endpoints", async () => {
+  const prevToken = process.env.OWNER_SETUP_TOKEN;
+  process.env.OWNER_SETUP_TOKEN = "k".repeat(40);
+  let activeRole: string | null = null;
+  const poolStub = {
+    query: async (sql: string) => {
+      if (sql.includes("FROM auth_sessions s")) {
+        return {
+          rows: [{ id: "user-1", email: "user@example.com", display_name: "User", role: activeRole }],
+          rowCount: 1
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    connect: async () => ({
+      query: async (sql: string) => {
+        if (sql.includes("SELECT 1 FROM platform_roles WHERE role = 'master_owner'")) return { rows: [], rowCount: 0 };
+        if (sql.includes("SELECT 1 FROM app_users WHERE lower(email)")) return { rows: [{ "?column?": 1 }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      release: () => undefined
+    })
+  } as unknown as Pool;
+
+  const app = Fastify({ logger: false });
+  await app.register(rateLimit, { global: false, hook: "preHandler" });
+  await registerAuthRoutes(app, poolStub);
+
+  try {
+    // Customer session cannot call owner setup or owner login
+    activeRole = null;
+    const ownerLoginWithCustomerCookie = await app.inject({
+      method: "POST",
+      url: "/auth/owner/login",
+      headers: { cookie: "fc_session=customer-session" },
+      payload: { email: "owner@example.com", password: "MasterOwner-Password!2026" }
+    });
+    assert.equal(ownerLoginWithCustomerCookie.statusCode, 403);
+
+    const ownerSetupWithCustomerCookie = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      headers: { cookie: "fc_session=customer-session" },
+      payload: {
+        email: "owner@example.com",
+        displayName: "Owner",
+        password: "MasterOwner-Password!2026",
+        setupToken: process.env.OWNER_SETUP_TOKEN,
+        initialPin: "246810",
+        confirmInitialPin: "246810"
+      }
+    });
+    assert.equal(ownerSetupWithCustomerCookie.statusCode, 403);
+
+    // Customer email cannot be reused for Master Owner enrollment
+    const existingCustomerEmail = await app.inject({
+      method: "POST",
+      url: "/auth/owner/setup",
+      payload: {
+        email: "customer@example.com",
+        displayName: "Owner",
+        password: "MasterOwner-Password!2026",
+        setupToken: process.env.OWNER_SETUP_TOKEN,
+        initialPin: "246810",
+        confirmInitialPin: "246810"
+      }
+    });
+    assert.equal(existingCustomerEmail.statusCode, 409);
+
+    // Master Owner session cannot call ordinary customer register or login
+    activeRole = "master_owner";
+    const customerRegWithOwnerCookie = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      headers: { cookie: "fc_session=owner-session" },
+      payload: {
+        email: "new.customer@example.com",
+        displayName: "Customer",
+        password: "Customer-Password!2026",
+        confirmPassword: "Customer-Password!2026"
+      }
+    });
+    assert.equal(customerRegWithOwnerCookie.statusCode, 403);
+  } finally {
+    if (prevToken === undefined) delete process.env.OWNER_SETUP_TOKEN;
+    else process.env.OWNER_SETUP_TOKEN = prevToken;
     await app.close();
   }
 });

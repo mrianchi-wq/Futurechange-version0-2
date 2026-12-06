@@ -6,10 +6,19 @@ type MasterOwnerAdminViewProps = {
   user: ApiSessionUser | null;
   apiOnline: boolean | null;
   onAuthenticated: (user: ApiSessionUser) => Promise<void> | void;
+  onSwitchToOwnerPortal: () => Promise<void> | void;
   onNavigate: (view: AppView) => void;
 };
 
 type OwnerAccessTab = "signin" | "enroll" | "recover";
+
+type OwnerEnrollmentStatus = {
+  ownerEnrolled: boolean;
+  setupTokenRequired: boolean;
+  enrollmentAvailable: boolean;
+  emailDeliveryConfigured: boolean;
+  smsDeliveryConfigured: boolean;
+};
 
 type OwnerSession = {
   id: string;
@@ -97,14 +106,19 @@ export default function MasterOwnerAdminView({
   user,
   apiOnline,
   onAuthenticated,
+  onSwitchToOwnerPortal,
   onNavigate
 }: MasterOwnerAdminViewProps) {
   // Unauthenticated private portal state
   const [accessTab, setAccessTab] = useState<OwnerAccessTab>("signin");
-  const [deliveryStatus, setDeliveryStatus] = useState<{ emailDeliveryConfigured: boolean; smsDeliveryConfigured: boolean }>({
+  const [enrollmentStatus, setEnrollmentStatus] = useState<OwnerEnrollmentStatus>({
+    ownerEnrolled: false,
+    setupTokenRequired: false,
+    enrollmentAvailable: false,
     emailDeliveryConfigured: false,
     smsDeliveryConfigured: false
   });
+  const [statusLoaded, setStatusLoaded] = useState(false);
 
   // Private owner sign-in state
   const [ownerLoginEmail, setOwnerLoginEmail] = useState("");
@@ -122,6 +136,7 @@ export default function MasterOwnerAdminView({
   const [enrollSetupToken, setEnrollSetupToken] = useState("");
   const [enrollEmailCode, setEnrollEmailCode] = useState("");
   const [enrollCodeSent, setEnrollCodeSent] = useState(false);
+  const [enrollmentRecoveryCodes, setEnrollmentRecoveryCodes] = useState<string[]>([]);
 
   // Offline recovery state
   const [recEmail, setRecEmail] = useState("");
@@ -201,9 +216,14 @@ export default function MasterOwnerAdminView({
       return;
     }
     if (!user) {
-      apiRequest<{ emailDeliveryConfigured: boolean; smsDeliveryConfigured: boolean }>("/auth/owner/enrollment/status")
+      setEnrollmentRecoveryCodes([]);
+      apiRequest<OwnerEnrollmentStatus>("/auth/owner/enrollment/status")
         .then(res => {
-          if (res.ok && res.data) setDeliveryStatus(res.data);
+          if (res.ok && res.data) {
+            setEnrollmentStatus(res.data);
+            setStatusLoaded(true);
+            setAccessTab(res.data.ownerEnrolled ? "signin" : "enroll");
+          }
         });
       return;
     }
@@ -265,8 +285,12 @@ export default function MasterOwnerAdminView({
     setError(null);
     setNotice(null);
     try {
+      const payload: Record<string, string> = { email: enrollEmail };
+      if (enrollSetupToken.trim()) {
+        payload.setupToken = enrollSetupToken.trim();
+      }
       const res = await apiRequest<{ sent: boolean }>("/auth/owner/enrollment/request-code", {
-        body: { email: enrollEmail, setupToken: enrollSetupToken }
+        body: payload
       });
       if (!res.ok) {
         setError(res.error ?? "Could not send enrollment verification code.");
@@ -291,20 +315,30 @@ export default function MasterOwnerAdminView({
       setError("Create matching 6–12 digit Security PINs.");
       return;
     }
+    if (enrollmentStatus.setupTokenRequired && enrollSetupToken.trim().length < 32) {
+      setError("Enter the 32+ character deployment setup token.");
+      return;
+    }
     setBusy(true);
     try {
       const payload: Record<string, string> = {
         displayName: enrollName,
         email: enrollEmail,
         password: enrollPassword,
-        setupToken: enrollSetupToken,
         initialPin: enrollPin,
         confirmInitialPin: enrollConfirmPin
       };
+      if (enrollSetupToken.trim()) {
+        payload.setupToken = enrollSetupToken.trim();
+      }
       if (enrollEmailCode.trim()) {
         payload.emailVerificationCode = enrollEmailCode.trim();
       }
-      const res = await apiRequest<{ user: ApiSessionUser; emailVerified: boolean }>("/auth/owner/setup", {
+      const res = await apiRequest<{
+        user: ApiSessionUser;
+        emailVerified: boolean;
+        recoveryCodes?: string[];
+      }>("/auth/owner/setup", {
         body: payload
       });
       setEnrollPassword("");
@@ -317,8 +351,16 @@ export default function MasterOwnerAdminView({
         setError(res.error ?? "Master Owner enrollment failed.");
         return;
       }
+      if (Array.isArray(res.data.recoveryCodes) && res.data.recoveryCodes.length > 0) {
+        setEnrollmentRecoveryCodes(res.data.recoveryCodes);
+      }
+      setEnrollmentStatus(prev => ({
+        ...prev,
+        ownerEnrolled: true,
+        enrollmentAvailable: false
+      }));
       await onAuthenticated(res.data.user);
-      setNotice("One-time Master Owner enrollment completed.");
+      setNotice("One-time Master Owner enrollment completed. Save your 10 offline recovery codes below now.");
     } finally {
       setBusy(false);
     }
@@ -360,14 +402,20 @@ export default function MasterOwnerAdminView({
   }
 
   if (!user) {
+    const enrollmentOpen = statusLoaded && !enrollmentStatus.ownerEnrolled;
+
     return (
       <div className="view-stack">
         <header className="view-header">
           <div>
-            <p className="kicker-gold">Private Administrative Entry</p>
-            <h1>Master Owner Access</h1>
+            <p className="kicker-gold">
+              {enrollmentOpen ? "One-Time Master Owner Setup" : "Private Administrative Entry"}
+            </p>
+            <h1>{enrollmentOpen ? "Master Owner Enrollment" : "Master Owner Sign In"}</h1>
             <p className="view-subtitle">
-              Dedicated owner authentication separate from standard user sign-in. All enrollment, sign-in, and recovery actions are enforced server-side.
+              {enrollmentOpen
+                ? "Independent one-time Master Owner enrollment. You do not need an ordinary customer account. Enrollment permanently locks once finished."
+                : "Dedicated owner authentication separate from ordinary customer sign-in. Enrollment is permanently locked."}
             </p>
           </div>
           <button type="button" className="btn-secondary-sm" onClick={() => onNavigate("settings")}>
@@ -377,7 +425,7 @@ export default function MasterOwnerAdminView({
 
         {apiOnline === false && (
           <div className="dev-status-banner">
-            <strong>Backend Not Connected:</strong> Master Owner authentication and enrollment require a live PostgreSQL 16 + Fastify API server.
+            <strong>Backend Not Connected:</strong> Master Owner authentication and enrollment require a live PostgreSQL + Fastify API server.
           </div>
         )}
 
@@ -386,31 +434,32 @@ export default function MasterOwnerAdminView({
 
         <div className="two-col-layout">
           <section className="panel-card">
-            <div className="segmented-tabs" role="tablist" aria-label="Master Owner access mode">
-              <button
-                type="button"
-                className={accessTab === "signin" ? "seg-active" : ""}
-                onClick={() => setAccessTab("signin")}
-              >
-                Owner Sign In
-              </button>
-              <button
-                type="button"
-                className={accessTab === "enroll" ? "seg-active" : ""}
-                onClick={() => setAccessTab("enroll")}
-              >
-                One-Time Enrollment
-              </button>
-              <button
-                type="button"
-                className={accessTab === "recover" ? "seg-active" : ""}
-                onClick={() => setAccessTab("recover")}
-              >
-                Offline Recovery
-              </button>
-            </div>
+            {enrollmentOpen ? (
+              <div className="segmented-tabs" role="tablist" aria-label="Master Owner enrollment">
+                <button type="button" className="seg-active" onClick={() => setAccessTab("enroll")}>
+                  One-Time Enrollment
+                </button>
+              </div>
+            ) : (
+              <div className="segmented-tabs" role="tablist" aria-label="Master Owner access mode">
+                <button
+                  type="button"
+                  className={accessTab === "signin" ? "seg-active" : ""}
+                  onClick={() => setAccessTab("signin")}
+                >
+                  Owner Sign In
+                </button>
+                <button
+                  type="button"
+                  className={accessTab === "recover" ? "seg-active" : ""}
+                  onClick={() => setAccessTab("recover")}
+                >
+                  Offline Recovery
+                </button>
+              </div>
+            )}
 
-            {accessTab === "signin" && (
+            {!enrollmentOpen && accessTab === "signin" && (
               <form className="form-stack" onSubmit={handleOwnerSignIn}>
                 <div className="field-group">
                   <label htmlFor="mo-login-email">Master Owner email</label>
@@ -436,7 +485,7 @@ export default function MasterOwnerAdminView({
                     onChange={e => setOwnerLoginPassword(e.target.value)}
                   />
                 </div>
-                {deliveryStatus.emailDeliveryConfigured && (
+                {enrollmentStatus.emailDeliveryConfigured && (
                   <div className="action-row">
                     <button
                       type="button"
@@ -469,14 +518,24 @@ export default function MasterOwnerAdminView({
               </form>
             )}
 
-            {accessTab === "enroll" && (
+            {enrollmentOpen && (
               <form className="form-stack" onSubmit={handleEnrollOwner}>
                 <p className="muted-text">
-                  One-time deployment bootstrap enrollment (`OWNER_SETUP_TOKEN`). Blocked permanently after the single Master Owner account exists.
+                  Create your dedicated Master Owner credentials (password, 6–12 digit Security PIN, and 10 single-use offline recovery codes generated on completion). Never create or use a customer account for Master Owner access.
                 </p>
-                {!deliveryStatus.emailDeliveryConfigured && (
+                {!enrollmentStatus.enrollmentAvailable && (
                   <div className="dev-status-banner">
-                    <strong>Email Verification Delivery Not Configured:</strong> Enrollment relies on `OWNER_SETUP_TOKEN` authorization; configure an email delivery provider before expecting live email verification codes.
+                    <strong>Deployment Token Required:</strong> Set `OWNER_SETUP_TOKEN` (minimum 32 characters) in server secrets before completing production enrollment.
+                  </div>
+                )}
+                {!enrollmentStatus.setupTokenRequired && enrollmentStatus.enrollmentAvailable && (
+                  <div className="dev-status-banner">
+                    <strong>Private Preview Enrollment Open:</strong> Tokenless first-run enrollment is enabled in this private non-production preview until the first Master Owner is enrolled.
+                  </div>
+                )}
+                {!enrollmentStatus.emailDeliveryConfigured && (
+                  <div className="dev-status-banner">
+                    <strong>Recovery Method:</strong> 10 single-use offline recovery codes will be generated automatically when enrollment completes. Configure an email/SMS provider later if you also want OTP verification.
                   </div>
                 )}
                 <div className="grid-2">
@@ -492,7 +551,7 @@ export default function MasterOwnerAdminView({
                     />
                   </div>
                   <div className="field-group">
-                    <label htmlFor="mo-enroll-email">Owner email address</label>
+                    <label htmlFor="mo-enroll-email">Dedicated Master Owner email</label>
                     <input
                       id="mo-enroll-email"
                       type="email"
@@ -502,19 +561,21 @@ export default function MasterOwnerAdminView({
                     />
                   </div>
                 </div>
-                <div className="field-group">
-                  <label htmlFor="mo-enroll-token">Deployment bootstrap token</label>
-                  <input
-                    id="mo-enroll-token"
-                    type="password"
-                    minLength={32}
-                    maxLength={512}
-                    required
-                    value={enrollSetupToken}
-                    onChange={e => setEnrollSetupToken(e.target.value)}
-                  />
-                </div>
-                {deliveryStatus.emailDeliveryConfigured && (
+                {enrollmentStatus.setupTokenRequired && (
+                  <div className="field-group">
+                    <label htmlFor="mo-enroll-token">Deployment bootstrap token</label>
+                    <input
+                      id="mo-enroll-token"
+                      type="password"
+                      minLength={32}
+                      maxLength={512}
+                      required
+                      value={enrollSetupToken}
+                      onChange={e => setEnrollSetupToken(e.target.value)}
+                    />
+                  </div>
+                )}
+                {enrollmentStatus.emailDeliveryConfigured && (
                   <div className="grid-2">
                     <div className="field-group">
                       <label htmlFor="mo-enroll-otp">Email verification code</label>
@@ -534,7 +595,11 @@ export default function MasterOwnerAdminView({
                       <button
                         type="button"
                         className="btn-secondary-sm"
-                        disabled={busy || !enrollEmail || enrollSetupToken.length < 32}
+                        disabled={
+                          busy ||
+                          !enrollEmail ||
+                          (enrollmentStatus.setupTokenRequired && enrollSetupToken.length < 32)
+                        }
                         onClick={handleRequestEnrollCode}
                       >
                         {enrollCodeSent ? "Resend Email Code" : "Send Verification Code"}
@@ -600,16 +665,16 @@ export default function MasterOwnerAdminView({
                     />
                   </div>
                 </div>
-                <button type="submit" className="btn-primary-gold" disabled={busy}>
+                <button type="submit" className="btn-primary-gold" disabled={busy || !enrollmentStatus.enrollmentAvailable}>
                   {busy ? "Enrolling..." : "Complete One-Time Owner Enrollment"}
                 </button>
               </form>
             )}
 
-            {accessTab === "recover" && (
+            {!enrollmentOpen && accessTab === "recover" && (
               <form className="form-stack" onSubmit={handleOfflineRecover}>
                 <p className="muted-text">
-                  Use one unused 48-character offline recovery code generated in your Master Owner Security Console.
+                  Use one unused 48-character offline recovery code saved during enrollment or regenerated in your Master Owner Security Console.
                 </p>
                 <div className="field-group">
                   <label htmlFor="mo-rec-email">Master Owner email</label>
@@ -672,10 +737,10 @@ export default function MasterOwnerAdminView({
           <aside className="panel-card">
             <h3>Master Owner Security Controls</h3>
             <ul className="plain-list">
+              <li>Completely independent of ordinary customer registration and workspaces.</li>
               <li>Separate private authentication route (`/auth/owner/login`) rejected on ordinary login.</li>
-              <li>Single-owner database uniqueness prevents duplicate Master Owner registration.</li>
-              <li>Personal password &amp; Security PIN hashed with Argon2id; never stored or generated in plaintext.</li>
-              <li>Email &amp; phone changes require password reauthentication, Security PIN grant, OTP verification, and previous-contact security alerts.</li>
+              <li>Single-owner database uniqueness permanently blocks duplicate Master Owner enrollment.</li>
+              <li>Personal password, 6–12 digit Security PIN, and 10 offline recovery codes are created during one-time enrollment and never stored in plaintext.</li>
             </ul>
           </aside>
         </div>
@@ -689,16 +754,25 @@ export default function MasterOwnerAdminView({
         <div className="gate-header">
           <ShieldKeyIcon width={22} height={22} />
           <div>
-            <h2>Master Owner Access Required</h2>
+            <h2>Master Owner Session Kept Separate</h2>
             <p className="muted-text">
-              Your signed-in account ({user.email}) does not hold the `master_owner` platform role.
-              Platform administration routes remain strictly restricted on both frontend and backend.
+              You are currently signed in to an ordinary customer account ({user.email}). Customer and Master Owner sessions are never mixed. Sign out of the customer session before opening private Master Owner sign-in or enrollment.
             </p>
           </div>
         </div>
-        <button type="button" className="btn-primary-blue" onClick={() => onNavigate("individual")}>
-          Return to Career Dashboard
-        </button>
+        <div className="action-row">
+          <button
+            type="button"
+            className="btn-primary-gold"
+            disabled={busy}
+            onClick={() => onSwitchToOwnerPortal()}
+          >
+            Sign Out &amp; Switch to Master Owner Access
+          </button>
+          <button type="button" className="btn-primary-blue" onClick={() => onNavigate("individual")}>
+            Return to Career Dashboard
+          </button>
+        </div>
       </section>
     );
   }
@@ -1090,6 +1164,31 @@ export default function MasterOwnerAdminView({
 
       {error && <div className="alert-error" role="alert">{error}</div>}
       {notice && <div className="alert-success" role="status">{notice}</div>}
+
+      {enrollmentRecoveryCodes.length > 0 && (
+        <section className="panel-card" aria-label="Initial Master Owner recovery codes">
+          <h2>Save Your 10 One-Time Recovery Codes Offline Now</h2>
+          <p className="muted-text">
+            These codes were generated during enrollment. Each 48-character code works once to recover Master Owner access or replace a lost contact channel. They are shown only once and cannot be retrieved again.
+          </p>
+          <div className="token-reveal-box top-gap">
+            <ol className="recovery-code-list">
+              {enrollmentRecoveryCodes.map(code => (
+                <li key={code}><code>{code}</code></li>
+              ))}
+            </ol>
+            <div className="action-row">
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => setEnrollmentRecoveryCodes([])}
+              >
+                I Saved These Offline — Clear Display
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {!pinCreated ? (
         <section className="panel-card">

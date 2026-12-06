@@ -1,4 +1,5 @@
-import type { ApiSessionUser, AppView } from "../lib/api";
+import { useEffect, useState } from "react";
+import { apiRequest, type ApiSessionUser, type AppView } from "../lib/api";
 import { useTheme } from "../theme/ThemeProvider";
 import {
   DEFAULT_DISPLAY_MODE,
@@ -10,11 +11,19 @@ import { CheckIcon, MonitorIcon, MoonIcon, SunIcon } from "./Icons";
 
 type SettingsAppearanceViewProps = {
   user: ApiSessionUser | null;
+  apiOnline: boolean | null;
   onNavigate: (view: AppView) => void;
+};
+
+type OwnerEnrollmentSummary = {
+  ownerEnrolled: boolean;
+  setupTokenRequired: boolean;
+  enrollmentAvailable: boolean;
 };
 
 export default function SettingsAppearanceView({
   user,
+  apiOnline,
   onNavigate
 }: SettingsAppearanceViewProps) {
   const {
@@ -27,7 +36,27 @@ export default function SettingsAppearanceView({
     resetAppearance
   } = useTheme();
 
+  const [enrollmentSummary, setEnrollmentSummary] = useState<OwnerEnrollmentSummary | null>(null);
+
+  useEffect(() => {
+    if (apiOnline !== true || (user && user.role !== "master_owner")) {
+      return;
+    }
+    let active = true;
+    apiRequest<OwnerEnrollmentSummary>("/auth/owner/enrollment/status").then(res => {
+      if (active && res.ok && res.data) {
+        setEnrollmentSummary(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, apiOnline]);
+
   const isDefault = theme === DEFAULT_THEME && mode === DEFAULT_DISPLAY_MODE;
+  const isOwner = user?.role === "master_owner";
+  const showPreEnrollmentCard = !user && enrollmentSummary?.ownerEnrolled === false;
+  const showDiscreetOwnerAccess = !user && enrollmentSummary?.ownerEnrolled !== false;
 
   return (
     <div className="view-stack">
@@ -48,9 +77,9 @@ export default function SettingsAppearanceView({
           <button
             type="button"
             className="btn-primary-blue"
-            onClick={() => onNavigate(user ? "individual" : "landing")}
+            onClick={() => onNavigate(isOwner ? "owner-admin" : user ? "individual" : "landing")}
           >
-            {user ? "Return to Dashboard" : "Back to Overview"}
+            {isOwner ? "Open Owner Console" : user ? "Return to Dashboard" : "Back to Overview"}
           </button>
         </div>
       </header>
@@ -206,26 +235,65 @@ export default function SettingsAppearanceView({
               <strong>Session-independent:</strong> Your visual preferences stay intact across refreshes, sign-outs, subsequent sign-ins, and open browser tabs.
             </li>
           </ul>
+          {showDiscreetOwnerAccess && (
+            <>
+              <hr className="hairline-divider" />
+              <details>
+                <summary className="muted-text">Administrator sign-in &amp; recovery</summary>
+                <div className="action-row top-gap">
+                  <button
+                    type="button"
+                    className="inline-link"
+                    onClick={() => onNavigate("owner-admin")}
+                  >
+                    Open private Master Owner sign-in
+                  </button>
+                </div>
+              </details>
+            </>
+          )}
         </section>
       </div>
 
-      <section className="panel-card" aria-label="Administrative access">
-        <div className="section-title-row">
-          <div>
-            <h3>Platform Owner Access</h3>
-            <p className="muted-text">
-              Dedicated private sign-in, bootstrap enrollment, and owner security controls. Server-side authorization is enforced on all owner routes.
-            </p>
+      {isOwner && (
+        <section className="panel-card" aria-label="Master Owner Console">
+          <div className="section-title-row">
+            <div>
+              <h3>Master Owner Console</h3>
+              <p className="muted-text">
+                Signed in as Master Owner. Manage your Security PIN, verified recovery contacts, sessions, and governance scopes.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-primary-gold"
+              onClick={() => onNavigate("owner-admin")}
+            >
+              Open Owner Console
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn-secondary-sm"
-            onClick={() => onNavigate("owner-admin")}
-          >
-            {user?.role === "master_owner" ? "Open Owner Console" : "Master Owner Access"}
-          </button>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {showPreEnrollmentCard && (
+        <section className="panel-card" aria-label="Initial Master Owner Setup">
+          <div className="section-title-row">
+            <div>
+              <h3>One-Time Master Owner Enrollment</h3>
+              <p className="muted-text">
+                No Master Owner account is enrolled yet. Complete private one-time enrollment independently of ordinary customer registration. This setup option locks and hides automatically once finished.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-primary-gold"
+              onClick={() => onNavigate("owner-admin")}
+            >
+              Begin One-Time Enrollment
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

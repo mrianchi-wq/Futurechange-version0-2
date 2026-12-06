@@ -199,6 +199,19 @@ function setupTokenMatches(provided: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function getConfiguredOwnerSetupToken(): { token: string | null; misconfigured: boolean } {
+  const raw = process.env.OWNER_SETUP_TOKEN ?? process.env.OWNERSETUPTOKEN;
+  if (raw === undefined) return { token: null, misconfigured: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { token: null, misconfigured: false };
+  if (trimmed.length < 32) return { token: null, misconfigured: true };
+  return { token: trimmed, misconfigured: false };
+}
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
 function sanitizeUserAgent(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 256);
@@ -273,13 +286,24 @@ export async function registerAuthRoutes(
   });
 
   app.get("/auth/owner/enrollment/status", async (_request, reply) => {
+    const { token, misconfigured } = getConfiguredOwnerSetupToken();
+    const isProduction = isProductionRuntime();
+    const existing = await pool.query<{ enrolled: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM platform_roles WHERE role = 'master_owner' AND revoked_at IS NULL) AS enrolled"
+    );
+    const ownerEnrolled = Boolean(existing.rows[0]?.enrolled);
+    const setupTokenRequired = isProduction || Boolean(token);
+    const enrollmentAvailable = !ownerEnrolled && !misconfigured && (!isProduction || Boolean(token));
     return reply.send({
+      ownerEnrolled,
+      setupTokenRequired,
+      enrollmentAvailable,
       emailDeliveryConfigured: contactDelivery.isEmailConfigured(),
       smsDeliveryConfigured: contactDelivery.isSmsConfigured()
     });
   });
 
-  app.post<{ Body: { email: string; setupToken: string } }>(
+  app.post<{ Body: { email: string; setupToken?: string } }>(
     "/auth/owner/enrollment/request-code",
     {
       config: { rateLimit: { max: 3, timeWindow: "1 hour" } },
@@ -287,7 +311,7 @@ export async function registerAuthRoutes(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["email", "setupToken"],
+          required: ["email"],
           properties: {
             email: { type: "string", minLength: 3, maxLength: 254 },
             setupToken: { type: "string", minLength: 32, maxLength: 512 }
@@ -296,16 +320,21 @@ export async function registerAuthRoutes(
       }
     },
     async (request, reply) => {
-      const expectedToken = process.env.OWNER_SETUP_TOKEN;
-      if (!expectedToken || expectedToken.length < 32) {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession && activeSession.role !== "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the customer account before Master Owner enrollment." });
+      }
+      const { token: expectedToken, misconfigured } = getConfiguredOwnerSetupToken();
+      const isProduction = isProductionRuntime();
+      if (misconfigured || (isProduction && !expectedToken)) {
         return reply.code(503).send({ error: "Owner setup is not configured." });
+      }
+      if (expectedToken && (!request.body.setupToken || !setupTokenMatches(request.body.setupToken, expectedToken))) {
+        return reply.code(403).send({ error: "Owner setup authorization is invalid." });
       }
       const email = normalizeEmail(request.body.email);
       if (!validEmail(email)) {
         return reply.code(400).send({ error: "Enter a valid Master Owner email address." });
-      }
-      if (!setupTokenMatches(request.body.setupToken, expectedToken)) {
-        return reply.code(403).send({ error: "Owner setup authorization is invalid." });
       }
       if (!contactDelivery.isEmailConfigured()) {
         return reply.code(503).send({ error: "Email verification delivery provider is not configured." });
@@ -353,7 +382,7 @@ export async function registerAuthRoutes(
     }
   );
 
-  app.post<{ Body: OwnerSetupBody }>(
+  app.post<{ Body: Omit<OwnerSetupBody, "setupToken"> & { setupToken?: string } }>(
     "/auth/owner/setup",
     {
       config: { rateLimit: { max: 3, timeWindow: "1 hour" } },
@@ -361,7 +390,7 @@ export async function registerAuthRoutes(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["email", "password", "displayName", "setupToken"],
+          required: ["email", "password", "displayName"],
           properties: {
             email: { type: "string", minLength: 3, maxLength: 254 },
             password: { type: "string", minLength: 12, maxLength: 128 },
@@ -375,28 +404,23 @@ export async function registerAuthRoutes(
       }
     },
     async (request, reply) => {
-      const expectedToken = process.env.OWNER_SETUP_TOKEN;
-      if (!expectedToken || expectedToken.length < 32) {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession && activeSession.role !== "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the customer account before Master Owner enrollment." });
+      }
+      const { token: expectedToken, misconfigured } = getConfiguredOwnerSetupToken();
+      const isProduction = isProductionRuntime();
+      if (misconfigured || (isProduction && !expectedToken)) {
         return reply.code(503).send({ error: "Owner setup is not configured." });
+      }
+      if (expectedToken && (!request.body.setupToken || !setupTokenMatches(request.body.setupToken, expectedToken))) {
+        return reply.code(403).send({ error: "Owner setup is unavailable or the setup authorization is invalid." });
       }
 
       const email = normalizeEmail(request.body.email);
       const displayName = request.body.displayName.trim();
       if (!validEmail(email) || !displayName || !validPassword(request.body.password)) {
         return reply.code(400).send({ error: "Please check the supplied details and password requirements." });
-      }
-      const hasPinField = request.body.initialPin !== undefined || request.body.confirmInitialPin !== undefined;
-      if (hasPinField) {
-        if (
-          !request.body.initialPin ||
-          !isValidOwnerSecurityPin(request.body.initialPin) ||
-          request.body.initialPin !== request.body.confirmInitialPin
-        ) {
-          return reply.code(400).send({ error: "Initial Security PINs must match and contain 6 to 12 digits." });
-        }
-      }
-      if (!setupTokenMatches(request.body.setupToken, expectedToken)) {
-        return reply.code(403).send({ error: "Owner setup is unavailable or the setup authorization is invalid." });
       }
       const emailConfigured = contactDelivery.isEmailConfigured();
       if (emailConfigured && !request.body.emailVerificationCode) {
@@ -406,6 +430,7 @@ export async function registerAuthRoutes(
       const client: PoolClient = await pool.connect();
       let userId: string;
       let emailVerified = false;
+      const recoveryCodes = Array.from({ length: 10 }, () => randomBytes(24).toString("hex"));
       try {
         await client.query("BEGIN");
         const existing = await client.query(
@@ -414,6 +439,26 @@ export async function registerAuthRoutes(
         if (existing.rowCount) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Master Owner setup has already been completed." });
+        }
+
+        if (
+          !request.body.initialPin ||
+          !isValidOwnerSecurityPin(request.body.initialPin) ||
+          request.body.initialPin !== request.body.confirmInitialPin
+        ) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Initial Security PINs must match and contain 6 to 12 digits." });
+        }
+
+        const existingUser = await client.query(
+          "SELECT 1 FROM app_users WHERE lower(email) = $1 LIMIT 1",
+          [email]
+        );
+        if (existingUser.rows.length > 0) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({
+            error: "That email belongs to an existing user account. Use a separate dedicated email for Master Owner."
+          });
         }
 
         if (emailConfigured && request.body.emailVerificationCode) {
@@ -479,21 +524,33 @@ export async function registerAuthRoutes(
           "INSERT INTO platform_roles (user_id, role) VALUES ($1, 'master_owner')",
           [userId]
         );
-        if (hasPinField && request.body.initialPin) {
-          const pinHash = await argon2.hash(request.body.initialPin, {
-            type: argon2.argon2id,
-            memoryCost: 19456,
-            timeCost: 2,
-            parallelism: 1
-          });
+        const pinHash = await argon2.hash(request.body.initialPin, {
+          type: argon2.argon2id,
+          memoryCost: 19456,
+          timeCost: 2,
+          parallelism: 1
+        });
+        await client.query(
+          "INSERT INTO owner_security_credentials (user_id, pin_hash) VALUES ($1, $2)",
+          [userId, pinHash]
+        );
+        for (const recoveryCode of recoveryCodes) {
           await client.query(
-            "INSERT INTO owner_security_credentials (user_id, pin_hash) VALUES ($1, $2)",
-            [userId, pinHash]
+            "INSERT INTO owner_password_recovery_codes (user_id, code_hash) VALUES ($1, $2)",
+            [userId, digest(recoveryCode)]
           );
         }
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.bootstrap.completed', 'user', $1, 'success', jsonb_build_object('emailVerified', $2, 'pinConfigured', $3))",
-          [userId, emailVerified, Boolean(hasPinField && request.body.initialPin)]
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.bootstrap.completed', 'user', $1, 'success', $2::jsonb)",
+          [
+            userId,
+            JSON.stringify({
+              emailVerified,
+              pinConfigured: true,
+              recoveryCodesGenerated: recoveryCodes.length,
+              tokenlessPreviewEnrollment: !expectedToken
+            })
+          ]
         );
         await client.query("COMMIT");
       } catch (error) {
@@ -504,12 +561,23 @@ export async function registerAuthRoutes(
         client.release();
       }
 
+      const existingSessionToken = cookieValue(request, SESSION_COOKIE);
+      if (existingSessionToken && existingSessionToken.length <= 200) {
+        await pool.query(
+          "UPDATE auth_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+          [digest(existingSessionToken)]
+        );
+      }
+
       const token = await createSession(pool, userId!, request.headers["user-agent"]);
       setSessionCookie(reply, token);
+      clearOwnerActionCookie(reply);
       return reply.code(201).send({
         user: { id: userId!, email, displayName, role: "master_owner" },
         emailVerified,
-        pinConfigured: Boolean(hasPinField && request.body.initialPin)
+        pinConfigured: true,
+        recoveryCodes,
+        recoveryWarning: "Save these 10 one-time offline recovery codes now. They are displayed once and cannot be retrieved later."
       });
     }
   );
@@ -540,6 +608,10 @@ export async function registerAuthRoutes(
       }
     },
     async (request, reply) => {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession?.role === "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the Master Owner session before registering a customer account." });
+      }
       const email = normalizeEmail(request.body.email);
       const displayName = request.body.displayName.trim();
       const { password, confirmPassword } = request.body;
@@ -585,8 +657,8 @@ export async function registerAuthRoutes(
           [`${displayName} Personal Workspace`, userId]
         );
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'auth.registered', 'user', $1, 'success', jsonb_build_object('accountIntent', $2))",
-          [userId, accountType]
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'auth.registered', 'user', $1, 'success', $2::jsonb)",
+          [userId, JSON.stringify({ accountIntent: accountType })]
         );
         sessionToken = await createSession(client, userId, request.headers["user-agent"]);
         await client.query("COMMIT");
@@ -615,6 +687,10 @@ export async function registerAuthRoutes(
       schema: { body: passwordBodySchema() }
     },
     async (request, reply) => {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession?.role === "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the Master Owner session before signing into a customer account." });
+      }
       const email = normalizeEmail(request.body.email);
       if (!validEmail(email) || !validPassword(request.body.password)) {
         return reply.code(401).send({ error: "Invalid email or password." });
@@ -746,6 +822,10 @@ export async function registerAuthRoutes(
       schema: { body: passwordBodySchema() }
     },
     async (request, reply) => {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession && activeSession.role !== "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the customer account before Master Owner sign-in." });
+      }
       if (!contactDelivery.isEmailConfigured()) {
         return reply.code(503).send({ error: "Email verification delivery provider is not configured." });
       }
@@ -821,6 +901,10 @@ export async function registerAuthRoutes(
       }
     },
     async (request, reply) => {
+      const activeSession = await loadSession(pool, request);
+      if (activeSession && activeSession.role !== "master_owner") {
+        return reply.code(403).send({ error: "Sign out of the customer account before Master Owner sign-in." });
+      }
       const email = normalizeEmail(request.body.email);
       const genericFailure = () => reply.code(401).send({ error: "Invalid Master Owner credentials." });
       if (!validEmail(email) || !validPassword(request.body.password)) {
@@ -1192,8 +1276,8 @@ export async function registerAuthRoutes(
           [owner.id, digest(sessionToken), digest(grantToken), request.body.scope]
         );
         await grantClient.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.security_pin.verified', 'user', $1, 'success', jsonb_build_object('scope', $2))",
-          [owner.id, request.body.scope]
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.security_pin.verified', 'user', $1, 'success', $2::jsonb)",
+          [owner.id, JSON.stringify({ scope: request.body.scope })]
         );
         await grantClient.query("COMMIT");
       } catch (error) {
@@ -1925,8 +2009,8 @@ export async function registerAuthRoutes(
           );
         }
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_requested', 'user', $1, 'success', jsonb_build_object('channel', $2))",
-          [owner.id, targetChannel]
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_requested', 'user', $1, 'success', $2::jsonb)",
+          [owner.id, JSON.stringify({ channel: targetChannel })]
         );
         await client.query("COMMIT");
       } catch (error) {
@@ -2058,8 +2142,8 @@ export async function registerAuthRoutes(
           [challenge.id]
         );
         await client.query(
-          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_completed', 'user', $1, 'success', jsonb_build_object('channel', $2))",
-          [owner.id, challenge.target_channel]
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome, metadata) VALUES ($1, 'owner.identity.lost_contact_completed', 'user', $1, 'success', $2::jsonb)",
+          [owner.id, JSON.stringify({ channel: challenge.target_channel })]
         );
         await client.query("COMMIT");
         recoveredChannel = challenge.target_channel;

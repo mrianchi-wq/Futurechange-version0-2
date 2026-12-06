@@ -1,5 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": {"outDir": "dist", "rootDir": "src", "types": ["node"]},
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"],
+    "paths": {
+      "@futurechange/shared": ["../../packages/shared/dist/index.d.ts"]
+    }
+  },
   "include": ["src/**/*.ts"]
 }

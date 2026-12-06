@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fastify/rate-limit": "^10.2.1",
+    "@google/genai": "^3.7.0",
     "argon2": "^0.41.1",
     "fastify": "^5.2.1",
     "pg": "^8.13.1"

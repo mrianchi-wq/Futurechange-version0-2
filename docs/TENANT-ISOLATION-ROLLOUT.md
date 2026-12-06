@@ -1,6 +1,6 @@
 # FutureChange tenant-isolation rollout plan
 
-**Status:** Design and transaction-context helper only. No RLS policies are enabled and no persistent database has been changed.
+**Status:** Database RLS policies (`009_database_security_and_rls.sql`, `010_private_resources_and_cleanup.sql`, `012_rls_policy_fixes.sql`) and `withUserTransaction` are implemented and verified against an isolated PostgreSQL 15.20 instance. No persistent or production database has been configured or migrated.
 
 ## Data model already present
 

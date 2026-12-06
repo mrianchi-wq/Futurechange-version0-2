@@ -1,74 +1,170 @@
-import type { ApiSessionUser, AppView } from "./api";
+import { apiRequest, type ApiPrivateResource } from "./api";
 
-export type AssistantPromptRequest = {
-  prompt: string;
-  currentView: AppView;
-  viewLabel: string;
-  user: ApiSessionUser | null;
-  apiOnline: boolean | null;
+export type AiGoalType = "general" | "resume_review" | "role_gap" | "interview_prep";
+export type AiMessageRole = "user" | "assistant";
+export type AiMessageStatus = "completed" | "failed";
+
+export type AiStatusResponse = {
+  configured: boolean;
+  model: string;
+  source: "environment" | "environment_mapped" | "unconfigured";
 };
 
-export type AssistantResponseResult = {
-  connected: boolean;
-  status: "unavailable" | "error" | "ok";
-  headline: string;
-  message: string;
-  suggestedView?: AppView;
-  suggestedLabel?: string;
+export type AiConversation = {
+  id: string;
+  goal_type: AiGoalType;
+  context_resource_id: string | null;
+  context_resource_type: ApiPrivateResource["resource_type"] | null;
+  context_resource_title?: string | null;
+  title: string;
+  model: string;
+  last_message_at: string;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
 };
 
-const VIEW_SUGGESTION_MAP: Partial<Record<AppView, { view: AppView; label: string }>> = {
-  "resume-builder": { view: "resume-builder", label: "Continue in AI Resume Builder" },
-  "job-discovery": { view: "job-agent", label: "Review Job Agent Permissions" },
-  "job-agent": { view: "job-agent", label: "Inspect Advance Consent Controls" },
-  agency: { view: "workspaces", label: "Manage Agency Team & Access" },
-  business: { view: "workspaces", label: "Manage Employer Team & Grants" },
-  workspaces: { view: "workspaces", label: "Review Tenant Access Grants" },
-  "owner-admin": { view: "owner-admin", label: "Open Security PIN Controls" },
-  settings: { view: "settings", label: "Appearance Settings" }
+export type AiMessage = {
+  id: string;
+  conversation_id: string;
+  sequence_num: number;
+  role: AiMessageRole;
+  content: string;
+  model: string | null;
+  status: AiMessageStatus;
+  error_code: string | null;
+  context_view: string | null;
+  created_at: string;
 };
 
-/**
- * Clean integration boundary for the future Stage 4/10 FutureChange AI Assistant backend.
- * Currently, no conversational AI orchestration route is implemented in apps/api/src.
- * Never fabricates AI answers, executes unauthenticated cross-tenant queries, or fakes actions.
- */
-export async function submitAssistantPrompt(
-  input: AssistantPromptRequest
-): Promise<AssistantResponseResult> {
-  if (!input.user) {
-    return {
-      connected: false,
-      status: "unavailable",
-      headline: "Authentication Required",
-      message:
-        "Sign in first so FutureChange AI can enforce personal, agency, or business workspace boundaries before processing any request."
-    };
+export type AiChatTurnResult = {
+  ok: boolean;
+  status: number;
+  networkError: boolean;
+  error: string | null;
+  reason?: string | null;
+  conversation: AiConversation | null;
+  userMessage: AiMessage | null;
+  assistantMessage: AiMessage | null;
+};
+
+type RawTurnPayload = {
+  error?: string;
+  reason?: string;
+  conversation?: AiConversation;
+  userMessage?: AiMessage;
+  assistantMessage?: AiMessage;
+};
+
+export async function fetchAiStatus() {
+  return apiRequest<AiStatusResponse>("/ai/status");
+}
+
+export async function listAiConversations(includeArchived = false) {
+  const qs = includeArchived ? "?includeArchived=true&limit=50" : "?limit=40";
+  return apiRequest<{ conversations: AiConversation[] }>(`/ai/conversations${qs}`);
+}
+
+export async function createAiConversation(input: {
+  title?: string;
+  goalType?: AiGoalType;
+  contextResourceId?: string;
+}) {
+  return apiRequest<{ conversation: AiConversation }>("/ai/conversations", {
+    body: input
+  });
+}
+
+export async function fetchAiConversationDetail(conversationId: string) {
+  return apiRequest<{ conversation: AiConversation; messages: AiMessage[] }>(
+    `/ai/conversations/${conversationId}`
+  );
+}
+
+export async function updateAiConversation(
+  conversationId: string,
+  input: {
+    title?: string;
+    archived?: boolean;
+    goalType?: AiGoalType;
+    contextResourceId?: string | null;
   }
+) {
+  return apiRequest<{ conversation: AiConversation }>(
+    `/ai/conversations/${conversationId}`,
+    {
+      method: "PATCH",
+      body: input
+    }
+  );
+}
 
-  const suggestion = VIEW_SUGGESTION_MAP[input.currentView] ?? {
-    view: "ai-assistant",
-    label: "Open AI Career Assistant Details"
-  };
+export async function deleteAiConversation(conversationId: string) {
+  return apiRequest<{ deleted: boolean; conversationId: string }>(
+    `/ai/conversations/${conversationId}`,
+    {
+      method: "DELETE"
+    }
+  );
+}
 
-  if (input.apiOnline === false) {
-    return {
-      connected: false,
-      status: "unavailable",
-      headline: "AI Assistant Backend Not Connected (Preview Offline)",
-      message:
-        "The Fastify API server and Stage 4/10 AI orchestration service are not connected in this environment. No prompt was transmitted or fabricated.",
-      suggestedView: suggestion.view,
-      suggestedLabel: suggestion.label
-    };
-  }
-
+function normalizeTurnResult(res: Awaited<ReturnType<typeof apiRequest<RawTurnPayload>>>): AiChatTurnResult {
+  const payload = res.data;
   return {
-    connected: false,
-    status: "unavailable",
-    headline: "AI Assistant Orchestration Service Pending (Stage 4/10)",
-    message: `Your message regarding "${input.viewLabel}" was not sent to an external model or executed as an action. Real FutureChange AI responses will activate once the server-side conversational AI endpoint and role-scoped retrieval guardrails are connected.`,
-    suggestedView: suggestion.view,
-    suggestedLabel: suggestion.label
+    ok: res.ok,
+    status: res.status,
+    networkError: res.networkError,
+    error: res.error ?? payload?.error ?? null,
+    reason: payload?.reason ?? null,
+    conversation: payload?.conversation ?? null,
+    userMessage: payload?.userMessage ?? null,
+    assistantMessage: payload?.assistantMessage ?? null
   };
+}
+
+export async function sendAiChatMessage(input: {
+  conversationId?: string | null;
+  prompt: string;
+  goalType?: AiGoalType;
+  contextResourceId?: string | null;
+  contextView?: string;
+}): Promise<AiChatTurnResult> {
+  if (input.conversationId) {
+    const res = await apiRequest<RawTurnPayload>(
+      `/ai/conversations/${input.conversationId}/messages`,
+      {
+        body: {
+          prompt: input.prompt,
+          ...(input.goalType !== undefined ? { goalType: input.goalType } : {}),
+          ...(input.contextResourceId !== undefined ? { contextResourceId: input.contextResourceId } : {}),
+          ...(input.contextView ? { contextView: input.contextView } : {})
+        }
+      }
+    );
+    return normalizeTurnResult(res);
+  }
+
+  const res = await apiRequest<RawTurnPayload>("/ai/chat", {
+    body: {
+      prompt: input.prompt,
+      ...(input.goalType !== undefined ? { goalType: input.goalType } : {}),
+      ...(input.contextResourceId !== undefined ? { contextResourceId: input.contextResourceId } : {}),
+      ...(input.contextView ? { contextView: input.contextView } : {})
+    }
+  });
+  return normalizeTurnResult(res);
+}
+
+export async function retryAiConversationTurn(
+  conversationId: string,
+  contextView?: string
+): Promise<AiChatTurnResult> {
+  const res = await apiRequest<RawTurnPayload>(
+    `/ai/conversations/${conversationId}/retry`,
+    {
+      body: contextView ? { contextView } : {}
+    }
+  );
+  return normalizeTurnResult(res);
 }

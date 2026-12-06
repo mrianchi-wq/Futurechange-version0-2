@@ -7,10 +7,13 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspace @futurechange/shared && npm run build --workspace @futurechange/api && npm run build --workspace @futurechange/web",
     "lint": "npm run typecheck",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run build --workspace @futurechange/shared && npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
     "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0"
   }
 }

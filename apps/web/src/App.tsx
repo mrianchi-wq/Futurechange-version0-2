@@ -30,6 +30,7 @@ import PersistentAiAssistant from "./components/PersistentAiAssistant";
 import ResumeBuilderView from "./components/ResumeBuilderView";
 import SettingsAppearanceView from "./components/SettingsAppearanceView";
 import WorkspaceAccessView from "./components/WorkspaceAccessView";
+import { AiChatProvider } from "./lib/AiChatContext";
 import { apiRequest, type ApiSessionUser, type AppView } from "./lib/api";
 import { useTheme } from "./theme/ThemeProvider";
 
@@ -161,6 +162,17 @@ export default function App() {
       setUser(null);
       setSigningOut(false);
       navigateTo("auth", "login");
+    }
+  }
+
+  async function handleSignOutToOwnerPortal() {
+    setSigningOut(true);
+    try {
+      await apiRequest("/auth/logout", { body: {} });
+    } finally {
+      setUser(null);
+      setSigningOut(false);
+      navigateTo("owner-admin");
     }
   }
 
@@ -335,66 +347,128 @@ export default function App() {
               </div>
             </header>
 
-            <main className="app-main-canvas">
-              <div className="view-transition-frame" key={view}>
-                {view === "auth" && (
-                  <AuthOnboardingView
-                    user={user}
-                    initialMode={authMode}
-                    apiOnline={apiOnline}
-                    onAuthenticated={handleAuthenticated}
-                    onNavigate={navigateTo}
-                  />
-                )}
-                {view === "individual" && (
-                  <IndividualDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "resume-builder" && (
-                  <ResumeBuilderView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "job-discovery" && (
-                  <JobDiscoveryView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "ai-assistant" && (
-                  <AiCareerAssistantView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "job-agent" && (
-                  <ApplicantAutomation user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "agency" && (
-                  <AgencyDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "business" && (
-                  <BusinessDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "workspaces" && (
-                  <WorkspaceAccessView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "activity" && (
-                  <NotificationsActivityView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
-                )}
-                {view === "settings" && (
-                  <SettingsAppearanceView user={user} onNavigate={navigateTo} />
-                )}
-                {view === "owner-admin" && (
-                  <MasterOwnerAdminView
-                    user={user}
-                    apiOnline={apiOnline}
-                    onAuthenticated={handleAuthenticated}
-                    onNavigate={navigateTo}
-                  />
-                )}
-              </div>
-            </main>
-
-            {user && (
-              <PersistentAiAssistant
+            {user ? (
+              <AiChatProvider
+                key={user.id}
                 user={user}
                 apiOnline={apiOnline}
-                currentView={view}
-                viewLabel={VIEW_TITLES[view]}
-                onNavigate={navigateTo}
-              />
+                onSessionExpired={() => {
+                  setUser(null);
+                  navigateTo("auth", "login");
+                }}
+              >
+                <main className="app-main-canvas">
+                  <div className="view-transition-frame" key={view}>
+                    {view === "auth" && (
+                      <AuthOnboardingView
+                        user={user}
+                        initialMode={authMode}
+                        apiOnline={apiOnline}
+                        onAuthenticated={handleAuthenticated}
+                        onNavigate={navigateTo}
+                      />
+                    )}
+                    {view === "individual" && (
+                      <IndividualDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "resume-builder" && (
+                      <ResumeBuilderView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "job-discovery" && (
+                      <JobDiscoveryView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "ai-assistant" && (
+                      <AiCareerAssistantView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "job-agent" && (
+                      <ApplicantAutomation user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "agency" && (
+                      <AgencyDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "business" && (
+                      <BusinessDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "workspaces" && (
+                      <WorkspaceAccessView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "activity" && (
+                      <NotificationsActivityView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "settings" && (
+                      <SettingsAppearanceView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                    )}
+                    {view === "owner-admin" && (
+                      <MasterOwnerAdminView
+                        user={user}
+                        apiOnline={apiOnline}
+                        onAuthenticated={handleAuthenticated}
+                        onSwitchToOwnerPortal={handleSignOutToOwnerPortal}
+                        onNavigate={navigateTo}
+                      />
+                    )}
+                  </div>
+                </main>
+
+                <PersistentAiAssistant
+                  apiOnline={apiOnline}
+                  currentView={view}
+                  onNavigate={navigateTo}
+                />
+              </AiChatProvider>
+            ) : (
+              <main className="app-main-canvas">
+                <div className="view-transition-frame" key={view}>
+                  {view === "auth" && (
+                    <AuthOnboardingView
+                      user={user}
+                      initialMode={authMode}
+                      apiOnline={apiOnline}
+                      onAuthenticated={handleAuthenticated}
+                      onNavigate={navigateTo}
+                    />
+                  )}
+                  {view === "individual" && (
+                    <IndividualDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "resume-builder" && (
+                    <ResumeBuilderView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "job-discovery" && (
+                    <JobDiscoveryView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "ai-assistant" && (
+                    <AiCareerAssistantView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "job-agent" && (
+                    <ApplicantAutomation user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "agency" && (
+                    <AgencyDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "business" && (
+                    <BusinessDashboardView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "workspaces" && (
+                    <WorkspaceAccessView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "activity" && (
+                    <NotificationsActivityView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "settings" && (
+                    <SettingsAppearanceView user={user} apiOnline={apiOnline} onNavigate={navigateTo} />
+                  )}
+                  {view === "owner-admin" && (
+                    <MasterOwnerAdminView
+                      user={user}
+                      apiOnline={apiOnline}
+                      onAuthenticated={handleAuthenticated}
+                      onSwitchToOwnerPortal={handleSignOutToOwnerPortal}
+                      onNavigate={navigateTo}
+                    />
+                  )}
+                </div>
+              </main>
             )}
           </div>
         </div>

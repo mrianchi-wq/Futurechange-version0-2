@@ -1,22 +1,22 @@
 import Fastify from "fastify";
 import rateLimit from "@fastify/rate-limit";
-import { Pool } from "pg";
+import { registerAiRoutes } from "./ai-routes.js";
 import { registerAuthRoutes } from "./auth.js";
+import {
+  createDatabasePool,
+  normalizeServerDatabaseEnv,
+  registerHealthRoutes
+} from "./db-config.js";
+import { registerFinanceRoutes } from "./finance.js";
+import { normalizeServerGeminiEnv } from "./gemini.js";
 import { registerTenantRoutes } from "./tenancy.js";
 import { registerJobApplicationRoutes } from "./job-applications.js";
 import { parseTrustProxy, registerHttpSecurity } from "./http-security.js";
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  throw new Error("DATABASE_URL must be configured before the API can start.");
-}
+normalizeServerGeminiEnv();
+normalizeServerDatabaseEnv();
 
-const pool = new Pool({
-  connectionString: databaseUrl,
-  max: 10,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000
-});
+const pool = createDatabasePool();
 
 const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
 
@@ -40,15 +40,13 @@ await app.register(rateLimit, {
   hook: "preHandler"
 });
 
-app.get("/health", async () => ({
-  status: "ok",
-  service: "futurechange-api",
-  version: "0.2.0"
-}));
+registerHealthRoutes(app, pool);
 
 await registerAuthRoutes(app, pool);
 await registerTenantRoutes(app, pool);
 await registerJobApplicationRoutes(app, pool);
+await registerFinanceRoutes(app, pool);
+await registerAiRoutes(app, pool);
 
 app.addHook("onClose", async () => {
   await pool.end();

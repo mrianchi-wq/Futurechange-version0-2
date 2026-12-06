@@ -138,6 +138,7 @@ export function registerHttpSecurity(app: FastifyInstance, options: HttpSecurity
 
     const urlPath = request.url.split("?")[0];
     if (
+      urlPath.startsWith("/health") ||
       urlPath.startsWith("/auth") ||
       urlPath.startsWith("/workspaces") ||
       urlPath.startsWith("/workspace-invitations") ||
@@ -145,7 +146,10 @@ export function registerHttpSecurity(app: FastifyInstance, options: HttpSecurity
       urlPath.startsWith("/data-access-grants") ||
       urlPath.startsWith("/private-resources") ||
       urlPath.startsWith("/activity-history") ||
-      urlPath.startsWith("/job-applications")
+      urlPath.startsWith("/job-applications") ||
+      urlPath.startsWith("/finance") ||
+      urlPath.startsWith("/owner/finance") ||
+      urlPath.startsWith("/ai")
     ) {
       reply.header("Cache-Control", "no-store, max-age=0");
       reply.header("Pragma", "no-cache");

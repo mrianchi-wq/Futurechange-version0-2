@@ -3,13 +3,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 function hasConfiguredDatabaseUrl() {
-  if (process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0) {
-    return true;
+  for (const key of ["DATABASE_URL", "DATABASEURL"]) {
+    const val = process.env[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return true;
+    }
   }
   const envPath = resolve(process.cwd(), ".env");
   if (!existsSync(envPath)) return false;
   const content = readFileSync(envPath, "utf8");
-  return /^DATABASE_URL\s*=\s*\S+/m.test(content);
+  return /^(?:DATABASE_URL|DATABASEURL)\s*=\s*\S+/m.test(content);
 }
 
 const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -17,7 +20,7 @@ const runApi = hasConfiguredDatabaseUrl();
 
 if (!runApi) {
   console.log(
-    "[FutureChange] DATABASE_URL is not configured; starting frontend web preview (@futurechange/web) on port 3000. Backend API routes remain offline until PostgreSQL and DATABASE_URL are configured."
+    "[FutureChange] DATABASE_URL / DATABASEURL is not configured; starting frontend web preview (@futurechange/web) on port 3000. Backend API routes remain offline until PostgreSQL and DATABASE_URL are configured."
   );
 }
 
