@@ -1068,6 +1068,17 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         assert.equal(retryDelivery.statusCode, 200, retryDelivery.body);
         assert.equal(retryDelivery.json().duplicate, true);
 
+        // The delivery ID header is not part of Razorpay's body HMAC; exact-body replay
+        // remains deduplicated even if an intermediary changes that unsigned header.
+        const replayWithDifferentHeader = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: { ...webhookHeaders, "x-razorpay-event-id": "evt_header_changed_9999" },
+          payload: capturedBody
+        });
+        assert.equal(replayWithDifferentHeader.statusCode, 200, replayWithDifferentHeader.body);
+        assert.equal(replayWithDifferentHeader.json().duplicate, true);
+
         const conflictingBody = JSON.stringify({
           event: "payment.captured",
           payload: { payment: { entity: { id: "pay_different_conflicting_456", order_id: webhookOrder.providerOrderId } } }
