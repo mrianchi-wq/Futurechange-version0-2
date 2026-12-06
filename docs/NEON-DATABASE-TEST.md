@@ -19,6 +19,18 @@ The test harness must use the owner/migration connection because it applies migr
 
 ## 2. Run the full PostgreSQL integration suite
 
+**Phone-friendly GitHub Actions method (recommended):**
+
+1. In GitHub repository Settings → Secrets and variables → Actions, create a repository secret named `NEON_TEST_DIRECT_URL`.
+2. Set its value to the direct owner/migration connection string for the isolated Neon branch's empty `futurechange_test` database. Never paste this value into chat, an issue, a commit, or a screenshot.
+3. Open the repository's Actions tab and select **FutureChange Neon chatbot integration test**.
+4. Choose **Run workflow** and select branch `fix/neon-chatbot-end-to-end` (or the approved branch containing this workflow).
+5. Open the run and check that the job succeeds.
+
+The workflow validates the database name and Neon hostname without printing the connection string, then runs the PostgreSQL integration suite. It intentionally uses a separate secret and never falls back to the app's production `DATABASE_URL`.
+
+**Shell method (alternative):**
+
 Run from the repository root in a trusted development/CI shell with dependencies installed:
 
 ```bash
