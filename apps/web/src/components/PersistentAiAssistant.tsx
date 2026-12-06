@@ -62,8 +62,8 @@ export default function PersistentAiAssistant({
       if (response.connected) {
         setConversation(previous => [
           ...previous,
-          { role: "user", text: trimmed },
-          { role: "model", text: response.message }
+          { role: "user" as const, text: trimmed },
+          { role: "model" as const, text: response.message }
         ].slice(-20));
       }
       setDrawerOpen(true);
