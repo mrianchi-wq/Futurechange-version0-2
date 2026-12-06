@@ -2381,17 +2381,27 @@ export async function registerFinanceRoutes(
             [providerOrderId]
           );
           const current = order.rows[0];
-          if (!current) return { duplicate: false, conflict: true };
-          if (current.status === "verified" && current.provider_payment_id && current.provider_payment_id !== providerPaymentId) {
+          if (!current) {
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
+            return { duplicate: false, conflict: true };
+          }
+          if (current.provider_payment_id && current.provider_payment_id !== providerPaymentId) {
             await recordFraudAlert(client, {
               userId: orderOwnerId,
-              severity: "critical",
-              alertType: "verified_payment_webhook_mismatch",
+              severity: current.status === "verified" ? "critical" : "high",
+              alertType: "payment_webhook_payment_id_mismatch",
               referenceType: "payment_order",
               referenceId: providerOrderId,
-              summary: "A captured webhook referenced a different payment ID than the already verified order.",
+              summary: "A captured webhook referenced a different payment ID than the one already associated with this order.",
               details: { providerOrderId, existingPaymentId: current.provider_payment_id, incomingPaymentId: providerPaymentId }
             });
+            await client.query(
+              "UPDATE payment_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+              [accepted.rows[0].id]
+            );
             return { duplicate: false, conflict: true };
           }
           if (current.status !== "verified") {
