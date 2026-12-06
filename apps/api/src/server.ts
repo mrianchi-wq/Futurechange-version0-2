@@ -38,9 +38,10 @@ app.addContentTypeParser(
   "application/json",
   { parseAs: "buffer" },
   (request, body, done) => {
-    (request as typeof request & { rawBody?: Buffer }).rawBody = body;
+    const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    (request as typeof request & { rawBody?: Buffer }).rawBody = rawBody;
     try {
-      done(null, JSON.parse(body.toString("utf8")));
+      done(null, JSON.parse(rawBody.toString("utf8")));
     } catch (error) {
       done(error as Error);
     }
