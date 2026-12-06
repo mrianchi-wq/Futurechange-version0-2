@@ -2671,7 +2671,7 @@ export async function registerFinanceRoutes(
       event: string;
       payload?: { payout?: { entity?: {
         id?: string; status?: string; amount?: number; currency?: string; utr?: string | null;
-        reference_id?: string; fund_account_id?: string; failure_reason?: string | null;
+        reference_id?: string; fund_account_id?: string; failure_reason?: string | null; status_details?: { description?: string | null };
       } } };
     };
   }>(
@@ -2818,7 +2818,7 @@ export async function registerFinanceRoutes(
         }
         await client.query(
           "UPDATE withdrawal_requests SET provider_payout_status = $2, provider_payout_updated_at = now(), utr_number = coalesce($3, utr_number), failure_reason = $4 WHERE id = $1",
-          [w.id, mappedStatus, payout.utr ?? null, payout.failure_reason ?? null]
+          [w.id, mappedStatus, payout.utr ?? null, payout.failure_reason ?? payout.status_details?.description ?? null]
         );
         if (mappedStatus === "processed" && payout.utr && w.status !== "succeeded") {
           const sysAccounts = await getSystemAccounts(client);
@@ -2855,7 +2855,7 @@ export async function registerFinanceRoutes(
           });
           await client.query(
             "UPDATE withdrawal_requests SET status = 'failed', failure_reason = $2, settlement_ledger_tx_id = $3, failed_at = now() WHERE id = $1",
-            [w.id, payout.failure_reason || `RazorpayX payout ${mappedStatus}`, reversalTxId]
+            [w.id, payout.failure_reason || payout.status_details?.description || `RazorpayX payout ${mappedStatus}`, reversalTxId]
           );
         } else if (["queued", "pending", "processing"].includes(mappedStatus) && w.status !== "succeeded") {
           await client.query(
