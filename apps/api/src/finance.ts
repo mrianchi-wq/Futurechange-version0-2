@@ -763,7 +763,7 @@ export async function registerFinanceRoutes(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["orderId", "providerPaymentId", "signature"],
+          required: ["orderId"],
           properties: {
             orderId: { type: "string", format: "uuid" },
             providerPaymentId: { type: "string", minLength: 6, maxLength: 120 },
@@ -790,6 +790,7 @@ export async function registerFinanceRoutes(
             status: string;
             referral_code_used: string | null;
             ledger_transaction_id: string | null;
+            provider_payment_id: string | null;
           }>(
             "SELECT * FROM payment_orders WHERE id = $1 AND user_id = $2 FOR UPDATE",
             [request.body.orderId, user.id]
@@ -806,11 +807,15 @@ export async function registerFinanceRoutes(
           }
 
           const amountPaise = Number(order.amount_paise);
+          const providerPaymentId = request.body.providerPaymentId?.trim() || order.provider_payment_id;
+          if (!providerPaymentId) {
+            throw Object.assign(new Error("Payment confirmation has not arrived from the provider yet. Keep the subscription pending and retry after checkout confirmation."), { statusCode: 409 });
+          }
           const check = await gateway.verifyPaymentSignature({
             provider: order.provider,
             providerOrderId: order.provider_order_id,
-            providerPaymentId: request.body.providerPaymentId.trim(),
-            signature: request.body.signature.trim(),
+            providerPaymentId,
+            signature: request.body.signature?.trim(),
             amountPaise
           });
 
@@ -822,7 +827,7 @@ export async function registerFinanceRoutes(
                       failure_reason = $3,
                       updated_at = now()
                 WHERE id = $1`,
-              [order.id, request.body.providerPaymentId.trim(), check.reason ?? "Provider confirmation is pending."]
+              [order.id, providerPaymentId, check.reason ?? "Provider confirmation is pending."]
             );
             return {
               verified: false,
@@ -894,7 +899,7 @@ export async function registerFinanceRoutes(
                     verified_at = now(),
                     updated_at = now()
               WHERE id = $1`,
-            [order.id, request.body.providerPaymentId.trim(), request.body.utrOrBankRef?.trim() ?? null, ledgerTxId]
+            [order.id, providerPaymentId, request.body.utrOrBankRef?.trim() ?? null, ledgerTxId]
           );
 
           let referralCreditedPaise = 0;
