@@ -231,6 +231,7 @@ export interface OwnerFinanceOverview {
   gateway_mode: "sandbox" | "live";
   live_provider_configured: boolean;
   bank_verification_configured: boolean;
+  payout_provider_configured: boolean;
   metrics: {
     total_verified_payments_paise: number;
     total_verified_payments_count: number;
