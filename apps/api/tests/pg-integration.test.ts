@@ -1094,6 +1094,22 @@ test("PostgreSQL real integration tests: concurrency, recovery replay, RLS tenan
         });
         assert.equal(conflicting.statusCode, 409, conflicting.body);
 
+        const paymentIdMismatchBody = JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: "pay_other_payment_id_789", order_id: webhookOrder.providerOrderId } } }
+        });
+        const paymentIdMismatch = await app.inject({
+          method: "POST",
+          url: "/finance/webhooks/gateway",
+          headers: {
+            "content-type": "application/json",
+            "x-razorpay-signature": createHmac("sha256", webhookSecret).update(paymentIdMismatchBody).digest("hex"),
+            "x-razorpay-event-id": "evt_payment_id_mismatch_0004"
+          },
+          payload: paymentIdMismatchBody
+        });
+        assert.equal(paymentIdMismatch.statusCode, 409, paymentIdMismatch.body);
+
         const lateFailureBody = JSON.stringify({
           event: "payment.failed",
           payload: {
