@@ -149,7 +149,7 @@ export async function createRazorpayXBankValidation(fundAccountId: string, refer
   const result = await request<{
     id?: string;
     status?: string;
-    fund_account?: { id?: string };
+    fund_account?: { id?: string; contact_id?: string; contact?: { id?: string } };
     validation_results?: {
       account_status?: string | null;
       registered_name?: string | null;
