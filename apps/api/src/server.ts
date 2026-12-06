@@ -31,6 +31,22 @@ const app = Fastify({
       : trustProxySetting
 });
 
+// Preserve the exact JSON bytes so Razorpay webhook HMAC validation is performed
+// against the original payload, not a re-serialized JavaScript object.
+app.removeContentTypeParser("application/json");
+app.addContentTypeParser(
+  "application/json",
+  { parseAs: "buffer" },
+  (request, body, done) => {
+    (request as typeof request & { rawBody?: Buffer }).rawBody = body;
+    try {
+      done(null, JSON.parse(body.toString("utf8")));
+    } catch (error) {
+      done(error as Error);
+    }
+  }
+);
+
 registerHttpSecurity(app);
 
 await app.register(rateLimit, {
