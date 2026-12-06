@@ -1,6 +1,10 @@
 import { FormEvent, KeyboardEvent, useRef, useState } from "react";
 import type { ApiSessionUser, AppView } from "../lib/api";
-import { submitAssistantPrompt, type AssistantResponseResult } from "../lib/assistantClient";
+import {
+  submitAssistantPrompt,
+  type AssistantChatMessage,
+  type AssistantResponseResult
+} from "../lib/assistantClient";
 import { CloseIcon, CompassAiIcon, SendArrowIcon } from "./Icons";
 
 type PersistentAiAssistantProps = {
@@ -29,6 +33,7 @@ export default function PersistentAiAssistant({
   const [freeAiNoticeAccepted, setFreeAiNoticeAccepted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [latestEntry, setLatestEntry] = useState<ComposerEntry | null>(null);
+  const [conversation, setConversation] = useState<AssistantChatMessage[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   function autoResize(el: HTMLTextAreaElement) {
@@ -43,6 +48,7 @@ export default function PersistentAiAssistant({
     try {
       const response = await submitAssistantPrompt({
         prompt: trimmed,
+        history: conversation,
         currentView,
         viewLabel,
         user,
@@ -53,6 +59,13 @@ export default function PersistentAiAssistant({
         prompt: trimmed,
         response
       });
+      if (response.connected) {
+        setConversation(previous => [
+          ...previous,
+          { role: "user", text: trimmed },
+          { role: "model", text: response.message }
+        ].slice(-20));
+      }
       setDrawerOpen(true);
       setInput("");
       if (textareaRef.current) {
@@ -97,10 +110,23 @@ export default function PersistentAiAssistant({
                 <CloseIcon width={16} height={16} />
               </button>
             </div>
-            <p className="assistant-tray-prompt">
-              <span>You asked:</span> {latestEntry.prompt}
-            </p>
-            <p className="assistant-tray-body">{latestEntry.response.message}</p>
+            {conversation.length > 0 ? (
+              <div className="assistant-conversation">
+                {conversation.map((message, index) => (
+                  <div key={`${index}-${message.role}`}>
+                    <p className="assistant-tray-prompt">
+                      <span>{message.role === "user" ? "You" : "FutureChange AI"}</span>
+                    </p>
+                    <p className="assistant-tray-body">{message.text}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <>
+                <p className="assistant-tray-prompt"><span>You asked:</span> {latestEntry.prompt}</p>
+                <p className="assistant-tray-body">{latestEntry.response.message}</p>
+              </>
+            )}
             <div className="assistant-tray-actions">
               {latestEntry.response.suggestedView && latestEntry.response.suggestedLabel && (
                 <button
@@ -130,7 +156,7 @@ export default function PersistentAiAssistant({
 
         <label className="assistant-free-ai-notice">
           <input type="checkbox" checked={freeAiNoticeAccepted} onChange={event => setFreeAiNoticeAccepted(event.target.checked)} />
-          <span>I understand my message will be sent to Google Gemini free AI service. Google may use free-tier content to improve its products. I will not include sensitive personal or account information.</span>
+          <span>I understand my message and recent chat history will be sent to Google Gemini free AI service. Google may use free-tier content to improve its products. I will not include sensitive personal or account information.</span>
         </label>
 
         <form className="assistant-composer" onSubmit={handleSubmit}>
@@ -144,7 +170,7 @@ export default function PersistentAiAssistant({
             value={input}
             maxLength={2000}
             aria-label="Ask FutureChange AI"
-            placeholder="Ask FutureChange AI anything about your career, recruitment, applications or this platform..."
+            placeholder="Ask FutureChange AI anything..."
             onChange={event => {
               setInput(event.target.value);
               autoResize(event.target);
@@ -159,7 +185,7 @@ export default function PersistentAiAssistant({
             aria-label="Send message to FutureChange AI"
           >
             <SendArrowIcon width={18} height={18} />
-            <span className="assistant-send-label">{busy ? "Checking" : "Ask AI"}</span>
+            <span className="assistant-send-label">{busy ? "Thinking" : "Ask AI"}</span>
           </button>
         </form>
       </div>
