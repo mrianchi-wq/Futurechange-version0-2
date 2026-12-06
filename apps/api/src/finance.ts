@@ -2704,6 +2704,9 @@ export async function registerFinanceRoutes(
       if (payout.status && payout.status !== mappedStatus) {
         return reply.code(400).send({ error: "RazorpayX payout event and entity status do not match." });
       }
+      if (mappedStatus === "processed" && !payout.utr) {
+        return reply.code(400).send({ error: "A processed RazorpayX payout webhook must include its provider UTR." });
+      }
       const payloadSha256 = createHash("sha256").update(rawBody).digest("hex");
       const eventHeader = request.headers["x-razorpay-event-id"];
       const suppliedEventId = typeof eventHeader === "string" ? eventHeader.trim() : "";
@@ -2767,10 +2770,10 @@ export async function registerFinanceRoutes(
         const withdrawal = await client.query<{
           id: string; user_id: string; amount_paise: string; status: string; payout_reference: string;
           provider_payout_id: string | null; provider_payout_status: string | null;
-          settlement_ledger_tx_id: string | null; fund_account_id: string | null;
+          settlement_ledger_tx_id: string | null; fund_account_id: string | null; utr_number: string | null;
         }>(
           `SELECT w.id, w.user_id, w.amount_paise::text, w.status, w.payout_reference,
-                  w.provider_payout_id, w.provider_payout_status, w.settlement_ledger_tx_id,
+                  w.provider_payout_id, w.provider_payout_status, w.settlement_ledger_tx_id, w.utr_number,
                   COALESCE(ba.provider_fund_account_id, ua.provider_fund_account_id) AS fund_account_id
              FROM withdrawal_requests w
              LEFT JOIN user_bank_accounts ba ON ba.id = w.bank_account_id AND ba.user_id = w.user_id
@@ -2796,6 +2799,23 @@ export async function registerFinanceRoutes(
           return { duplicate: false, conflict: true };
         }
 
+        const staleOrConflictingTransition =
+          (["failed", "cancelled"].includes(w.status) && !["failed", "rejected", "cancelled", "reversed"].includes(mappedStatus)) ||
+          (w.status === "succeeded" && ["queued", "pending", "processing", "rejected", "cancelled"].includes(mappedStatus)) ||
+          (w.utr_number && payout.utr && w.utr_number !== payout.utr && mappedStatus === "processed");
+        if (staleOrConflictingTransition) {
+          await recordFraudAlert(client, {
+            userId: ownerId, severity: "critical", alertType: "razorpayx_payout_state_conflict",
+            referenceType: "withdrawal_request", referenceId: w.id,
+            summary: "A RazorpayX payout webhook attempted a stale or conflicting state transition.",
+            details: { existingStatus: w.status, incomingStatus: mappedStatus, existingUtr: w.utr_number, incomingUtr: payout.utr ?? null }
+          });
+          await client.query(
+            "UPDATE financial_provider_webhook_events SET processing_status = 'rejected', processed_at = now() WHERE id = $1",
+            [eventRowId]
+          );
+          return { duplicate: false, conflict: true };
+        }
         await client.query(
           "UPDATE withdrawal_requests SET provider_payout_status = $2, provider_payout_updated_at = now(), utr_number = coalesce($3, utr_number), failure_reason = $4 WHERE id = $1",
           [w.id, mappedStatus, payout.utr ?? null, payout.failure_reason ?? null]
