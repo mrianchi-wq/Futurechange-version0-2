@@ -2940,3 +2940,51 @@ button:disabled {
     animation: none !important;
   }
 }
+
+
+/* Subscription checkout */
+.billing-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+}
+.billing-plan-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 190px;
+  padding: 20px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.24));
+  border-radius: 18px;
+  background: var(--surface-card, rgba(20, 25, 45, 0.78));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+.billing-plan-card:hover { transform: translateY(-2px); }
+.billing-plan-card-selected {
+  border-color: var(--accent, #8b73f0);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #8b73f0) 22%, transparent);
+}
+.billing-plan-name { font-weight: 700; }
+.billing-plan-price { font-size: 1.7rem; letter-spacing: -0.04em; }
+.billing-checkout-panel { display: grid; gap: 12px; max-width: 680px; }
+.billing-checkout-panel input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.3));
+  border-radius: 10px;
+  background: var(--surface-input, rgba(10, 14, 28, 0.55));
+  color: inherit;
+}
+.billing-checkout-panel .small-text { font-size: 0.82rem; }
+.status-banner {
+  padding: 12px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.25));
+}
+.status-banner-error { border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+.status-banner-info { border-color: rgba(59, 130, 246, 0.4); }
