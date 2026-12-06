@@ -135,8 +135,6 @@ export async function createRazorpayXFundAccount(input: RazorpayXFundAccountInpu
         account_type: "vpa",
         vpa: { address: input.vpa?.trim().toLowerCase() }
       };
-    throw new Error("Bank fund account requires holder name, IFSC and account number.");
-  }
   const result = await request<{ id?: string }>("/fund_accounts", {
     method: "POST",
     body: JSON.stringify(body)
