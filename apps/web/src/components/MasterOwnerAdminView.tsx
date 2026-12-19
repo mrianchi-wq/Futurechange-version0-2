@@ -14,6 +14,7 @@ type OwnerAccessTab = "signin" | "enroll" | "recover";
 
 type OwnerEnrollmentStatus = {
   ownerEnrolled: boolean;
+  ownerEmailMasked: string | null;
   setupTokenRequired: boolean;
   enrollmentAvailable: boolean;
   emailDeliveryConfigured: boolean;
@@ -164,6 +165,7 @@ export default function MasterOwnerAdminView({
   const [accessTab, setAccessTab] = useState<OwnerAccessTab>("signin");
   const [enrollmentStatus, setEnrollmentStatus] = useState<OwnerEnrollmentStatus>({
     ownerEnrolled: false,
+    ownerEmailMasked: null,
     setupTokenRequired: false,
     enrollmentAvailable: false,
     emailDeliveryConfigured: false,
@@ -191,7 +193,8 @@ export default function MasterOwnerAdminView({
 
   // Offline recovery state
   const [recEmail, setRecEmail] = useState("");
-  const [recCode, setRecCode] = useState("");
+  const [recOtpCode, setRecOtpCode] = useState("");
+  const [recOtpRequested, setRecOtpRequested] = useState(false);
   const [recNewPassword, setRecNewPassword] = useState("");
   const [recConfirmPassword, setRecConfirmPassword] = useState("");
 
@@ -431,32 +434,50 @@ export default function MasterOwnerAdminView({
     event.preventDefault();
     setError(null);
     setNotice(null);
+    if (!recOtpRequested) {
+      setBusy(true);
+      try {
+        const res = await apiRequest<{ sent: boolean; message?: string }>("/auth/owner/password/recovery/request", {
+          body: { email: recEmail.trim() }
+        });
+        if (!res.ok) {
+          setError(res.error ?? "Could not request the Master Owner email OTP.");
+          return;
+        }
+        setRecOtpRequested(true);
+        setNotice("If this is the email registered to the existing Master Owner account, an OTP has been sent. Check your inbox and spam folder.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (recNewPassword !== recConfirmPassword) {
       setError("New passwords must match.");
       return;
     }
     setBusy(true);
     try {
-      const res = await apiRequest("/auth/owner/password/recover", {
+      const res = await apiRequest("/auth/owner/password/recovery/verify", {
         body: {
-          email: recEmail,
-          recoveryCode: recCode,
+          email: recEmail.trim(),
+          code: recOtpCode.trim(),
           newPassword: recNewPassword,
           confirmPassword: recConfirmPassword
         }
       });
-      setRecCode("");
-      setRecNewPassword("");
-      setRecConfirmPassword("");
       if (!res.ok) {
         setError(res.error ?? "Owner account recovery could not be completed.");
         return;
       }
+      setRecOtpCode("");
+      setRecNewPassword("");
+      setRecConfirmPassword("");
+      setRecOtpRequested(false);
       const meRes = await apiRequest<{ user: ApiSessionUser }>("/auth/me");
       if (meRes.ok && meRes.data?.user) {
         await onAuthenticated(meRes.data.user);
       }
-      setNotice("Master Owner password recovered and prior sessions revoked.");
+      setNotice("Master Owner password recovered. Previous sessions were revoked.");
     } finally {
       setBusy(false);
     }
@@ -735,62 +756,86 @@ export default function MasterOwnerAdminView({
             {!enrollmentOpen && accessTab === "recover" && (
               <form className="form-stack" onSubmit={handleOfflineRecover}>
                 <p className="muted-text">
-                  Use one unused 48-character offline recovery code saved during enrollment or regenerated in your Master Owner Security Console.
+                  Recover the existing Master Owner account using a one-time code sent to its registered email. This does not create or replace an owner account.
                 </p>
+                {enrollmentStatus.ownerEmailMasked && (
+                  <p className="status-label">Registered email on file: {enrollmentStatus.ownerEmailMasked}</p>
+                )}
+                {!enrollmentStatus.ownerEmailMasked && (
+                  <p className="muted-text">The registered email could not be displayed. Enter the email you used when the existing Master Owner account was enrolled.</p>
+                )}
                 <div className="field-group">
                   <label htmlFor="mo-rec-email">Master Owner email</label>
                   <input
                     id="mo-rec-email"
                     type="email"
                     required
+                    autoComplete="email"
                     value={recEmail}
                     onChange={e => setRecEmail(e.target.value)}
+                    disabled={recOtpRequested}
                   />
                 </div>
-                <div className="field-group">
-                  <label htmlFor="mo-rec-code">Offline recovery code</label>
-                  <input
-                    id="mo-rec-code"
-                    type="password"
-                    required
-                    minLength={48}
-                    maxLength={48}
-                    pattern="[a-f0-9]{48}"
-                    value={recCode}
-                    onChange={e => setRecCode(e.target.value)}
-                  />
-                </div>
-                <div className="grid-2">
-                  <div className="field-group">
-                    <label htmlFor="mo-rec-pw">New password</label>
-                    <input
-                      id="mo-rec-pw"
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={12}
-                      maxLength={128}
-                      value={recNewPassword}
-                      onChange={e => setRecNewPassword(e.target.value)}
-                    />
-                  </div>
-                  <div className="field-group">
-                    <label htmlFor="mo-rec-pw2">Confirm password</label>
-                    <input
-                      id="mo-rec-pw2"
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={12}
-                      maxLength={128}
-                      value={recConfirmPassword}
-                      onChange={e => setRecConfirmPassword(e.target.value)}
-                    />
-                  </div>
-                </div>
+                {recOtpRequested && (
+                  <>
+                    <div className="field-group">
+                      <label htmlFor="mo-rec-otp">Six-digit email verification code</label>
+                      <input
+                        id="mo-rec-otp"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        required
+                        minLength={6}
+                        maxLength={6}
+                        pattern="[0-9]{6}"
+                        value={recOtpCode}
+                        onChange={e => setRecOtpCode(e.target.value)}
+                      />
+                    </div>
+                    <div className="grid-2">
+                      <div className="field-group">
+                        <label htmlFor="mo-rec-pw">New password (12–128 characters)</label>
+                        <input
+                          id="mo-rec-pw"
+                          type="password"
+                          autoComplete="new-password"
+                          required
+                          minLength={12}
+                          maxLength={128}
+                          value={recNewPassword}
+                          onChange={e => setRecNewPassword(e.target.value)}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor="mo-rec-pw2">Confirm new password</label>
+                        <input
+                          id="mo-rec-pw2"
+                          type="password"
+                          autoComplete="new-password"
+                          required
+                          minLength={12}
+                          maxLength={128}
+                          value={recConfirmPassword}
+                          onChange={e => setRecConfirmPassword(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
                 <button type="submit" className="btn-primary-blue" disabled={busy}>
-                  {busy ? "Recovering..." : "Recover Master Owner Access"}
+                  {busy ? "Please wait…" : recOtpRequested ? "Verify OTP & Set New Password" : "Send Recovery OTP"}
                 </button>
+                {recOtpRequested && (
+                  <button type="button" className="btn-secondary-sm" disabled={busy} onClick={() => {
+                    setRecOtpRequested(false);
+                    setRecOtpCode("");
+                    setRecNewPassword("");
+                    setRecConfirmPassword("");
+                    setNotice("You can request a new code or correct the email address.");
+                  }}>
+                    Change email / request another code
+                  </button>
+                )}
               </form>
             )}
           </section>

@@ -211,8 +211,9 @@ test("live Razorpay webhook verification uses the separate webhook secret", asyn
   });
 });
 
-test("Razorpay test credentials use the provider API while remaining sandbox-labeled", async () => {
+test("Razorpay test credentials work in hosted production runtime while remaining sandbox-labeled", async () => {
   await withEnv({
+    NODE_ENV: "production",
     PAYMENT_GATEWAY_MODE: "sandbox",
     RAZORPAY_KEY_ID: "rzp_test_key",
     RAZORPAY_KEY_SECRET: "razorpay-test-secret",
@@ -240,6 +241,11 @@ test("Razorpay test credentials use the provider API while remaining sandbox-lab
       });
       assert.equal(order.gatewayMode, "sandbox");
       assert.equal(order.liveProviderConfigured, false);
+      const webhookPayload = '{ "event" : "payment.captured" }';
+      const webhookSignature = createHmac("sha256", "razorpay-test-webhook-secret")
+        .update(webhookPayload)
+        .digest("hex");
+      assert.equal(gateway.verifyWebhookSignature(webhookPayload, webhookSignature), true);
       const signature = createHmac("sha256", "razorpay-test-secret")
         .update("order_test_123|pay_test_123")
         .digest("hex");

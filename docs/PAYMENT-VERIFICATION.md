@@ -9,7 +9,7 @@ A paid plan is activated only after the authenticated backend confirms the provi
 | Mode | Configuration | Behaviour |
 |---|---|---|
 | Local simulator | `PAYMENT_GATEWAY_MODE=sandbox`, no Razorpay credentials, `PAYMENT_SANDBOX_WEBHOOK_SECRET` | Generates clearly labelled synthetic sandbox orders/proofs. Never represents real money. |
-| Razorpay test | `PAYMENT_GATEWAY_MODE=sandbox`, all three `rzp_test_` credentials | Creates real Razorpay test orders and verifies payments through Razorpay's API. Synthetic proof endpoint is disabled. |
+| Razorpay test | `PAYMENT_GATEWAY_MODE=sandbox`, an `rzp_test_` API key ID, its API key secret, and a separately configured webhook signing secret | Creates real Razorpay test orders and verifies payments through Razorpay's API. Synthetic proof endpoint is disabled. A hosted test service may use `NODE_ENV=production` for secure server defaults while remaining in sandbox mode; test keys never enable live payments. |
 | Razorpay live | `PAYMENT_GATEWAY_MODE=live`, all three `rzp_live_` credentials | Creates real orders and checks captured payment status with Razorpay. Production rejects test key IDs. |
 
 The three Razorpay secrets are:

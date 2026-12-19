@@ -122,8 +122,15 @@ function resolveGatewaySigningSecret(): {
   if (allRazorpayCredentials && !razorpayKeyId?.startsWith("rzp_test_")) {
     throw new Error("Sandbox mode accepts only Razorpay test key IDs (rzp_test_...). Use live mode with an rzp_live_ key for production.");
   }
-  if (allRazorpayCredentials && process.env.NODE_ENV === "production") {
-    throw new Error("Razorpay test credentials are not permitted in production.");
+  // Hosted services run with NODE_ENV=production for secure server defaults.
+  // Explicit Razorpay test credentials remain sandbox-only and cannot enable live payments.
+  if (allRazorpayCredentials && razorpayKeyId?.startsWith("rzp_test_")) {
+    return {
+      secret: razorpaySecret!,
+      mode: "sandbox",
+      liveConfigured: false,
+      razorpayApiMode: "test"
+    };
   }
 
   if (sandboxSecret && sandboxSecret.length >= 16) {

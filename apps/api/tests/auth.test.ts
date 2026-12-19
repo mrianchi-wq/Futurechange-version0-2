@@ -1630,6 +1630,7 @@ test("Tokenless preview enrollment requires PIN + generates 10 recovery codes, l
     assert.equal(beforeStatus.statusCode, 200);
     assert.deepEqual(beforeStatus.json(), {
       ownerEnrolled: false,
+      ownerEmailMasked: null,
       setupTokenRequired: false,
       enrollmentAvailable: true,
       emailDeliveryConfigured: false,
