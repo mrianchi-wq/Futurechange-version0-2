@@ -1,0 +1,12 @@
+{
+  "appId": "com.futurechange.app",
+  "appName": "FutureChange",
+  "webDir": "apps/web/dist",
+  "server": {
+    "url": "https://futurechange-version0-2.onrender.com",
+    "cleartext": false,
+    "allowNavigation": [
+      "futurechange-version0-2.onrender.com"
+    ]
+  }
+}
