@@ -110,7 +110,7 @@ app.setNotFoundHandler(async (request, reply) => {
     return reply.code(404).send({ error: "API route not found." });
   }
 
-  const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\\/+/, "");
+  const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const candidate = resolve(webDistDir, relativePath);
   if (candidate !== webDistDir && !candidate.startsWith(`${webDistDir}${sep}`)) {
     return reply.code(400).send({ error: "Invalid request path." });
