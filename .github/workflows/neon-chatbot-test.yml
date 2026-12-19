@@ -12,6 +12,7 @@ jobs:
     env:
       PG_INTEGRATION_REQUIRED: "1"
       PG_INTEGRATION_URL: ${{ secrets.NEON_TEST_DIRECT_URL }}
+      PG_INTEGRATION_RUNTIME_URL: ${{ secrets.NEON_TEST_RUNTIME_URL }}
       ALLOW_DESTRUCTIVE_REMOTE_TEST_DB: I_CONFIRM_DISPOSABLE_TEST_BRANCH
     steps:
       - name: Check out selected branch
@@ -29,10 +30,16 @@ jobs:
             echo "::error::Repository secret NEON_TEST_DIRECT_URL is not configured."
             exit 1
           fi
+          if [ -z "$PG_INTEGRATION_RUNTIME_URL" ]; then
+            echo "::error::Repository secret NEON_TEST_RUNTIME_URL is not configured."
+            exit 1
+          fi
           node --input-type=module <<'NODE'
           const raw = process.env.PG_INTEGRATION_URL;
-          let url;
+          const runtimeRaw = process.env.PG_INTEGRATION_RUNTIME_URL;
+          let url, runtime;
           try { url = new URL(raw); } catch { throw new Error("Neon test URL is malformed."); }
+          try { runtime = new URL(runtimeRaw); } catch { throw new Error("Neon runtime URL is malformed."); }
           if (!["postgres:", "postgresql:"].includes(url.protocol)) {
             throw new Error("Neon test URL must use PostgreSQL.");
           }
@@ -42,7 +49,14 @@ jobs:
           if (!url.hostname.endsWith(".neon.tech")) {
             throw new Error("Refusing test run: expected an isolated Neon endpoint.");
           }
-          console.log("Neon test URL passed non-secret target checks.");
+          if (!["postgres:", "postgresql:"].includes(runtime.protocol) ||
+              runtime.hostname !== url.hostname ||
+              runtime.pathname !== url.pathname ||
+              !runtime.username || !runtime.password ||
+              runtime.username === url.username) {
+            throw new Error("Neon runtime URL must use a separate login on the same isolated test database.");
+          }
+          console.log("Neon admin and restricted runtime URLs passed non-secret target checks.");
           NODE
 
       - name: Install dependencies

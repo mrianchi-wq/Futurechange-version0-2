@@ -86,8 +86,17 @@ jobs:
         env:
           PGPASSWORD: futurechange_test_only
         run: psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 -f database/tests/security-schema-assertions.sql
+      - name: Provision restricted runtime login for disposable local PostgreSQL
+        env:
+          PGPASSWORD: futurechange_test_only
+        run: |
+          psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE futurechange_test_runtime LOGIN PASSWORD 'futurechange_runtime_test_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT"
+          psql -h localhost -U futurechange -d futurechange_test -v ON_ERROR_STOP=1 \
+            -c "GRANT futurechange_app TO futurechange_test_runtime"
       - name: Run real PostgreSQL integration tests
         env:
           DATABASE_URL: postgresql://futurechange:futurechange_test_only@localhost:5432/futurechange_test
+          PG_INTEGRATION_RUNTIME_URL: postgresql://futurechange_test_runtime:futurechange_runtime_test_only@localhost:5432/futurechange_test
           PG_INTEGRATION_REQUIRED: "1"
         run: npm run test:pg --workspace @futurechange/api
