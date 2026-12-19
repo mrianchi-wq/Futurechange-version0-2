@@ -258,6 +258,19 @@ export async function loadSession(pool: Pool, request: FastifyRequest): Promise<
   return result.rows[0];
 }
 
+function maskEmailAddress(value: string): string {
+  const [localPart, domain] = value.split("@");
+  if (!localPart || !domain) return "Hidden";
+  const domainParts = domain.split(".");
+  const maskedLocal = localPart.length <= 2
+    ? `${localPart[0] ?? "*"}*`
+    : `${localPart[0]}***${localPart[localPart.length - 1]}`;
+  const maskedDomain = domainParts.map((part, index) =>
+    index === 0 ? `${part[0] ?? "*"}***` : part
+  ).join(".");
+  return `${maskedLocal}@${maskedDomain}`;
+}
+
 function passwordBodySchema() {
   return {
     type: "object",
@@ -288,14 +301,24 @@ export async function registerAuthRoutes(
   app.get("/auth/owner/enrollment/status", async (_request, reply) => {
     const { token, misconfigured } = getConfiguredOwnerSetupToken();
     const isProduction = isProductionRuntime();
-    const existing = await pool.query<{ enrolled: boolean }>(
-      "SELECT EXISTS (SELECT 1 FROM platform_roles WHERE role = 'master_owner' AND revoked_at IS NULL) AS enrolled"
+    const existing = await pool.query<{ enrolled: boolean; owner_email: string | null }>(
+      `SELECT
+         EXISTS (SELECT 1 FROM platform_roles WHERE role = 'master_owner' AND revoked_at IS NULL) AS enrolled,
+         (SELECT u.email
+            FROM app_users u
+            JOIN platform_roles pr ON pr.user_id = u.id
+           WHERE pr.role = 'master_owner' AND pr.revoked_at IS NULL
+           ORDER BY pr.created_at ASC
+           LIMIT 1) AS owner_email`
     );
     const ownerEnrolled = Boolean(existing.rows[0]?.enrolled);
     const setupTokenRequired = isProduction || Boolean(token);
     const enrollmentAvailable = !ownerEnrolled && !misconfigured && (!isProduction || Boolean(token));
     return reply.send({
       ownerEnrolled,
+      ownerEmailMasked: existing.rows[0]?.owner_email
+        ? maskEmailAddress(existing.rows[0].owner_email)
+        : null,
       setupTokenRequired,
       enrollmentAvailable,
       emailDeliveryConfigured: contactDelivery.isEmailConfigured(),
@@ -2401,10 +2424,9 @@ export async function registerAuthRoutes(
       config: { rateLimit: { max: 6, timeWindow: "15 minutes" } },
       schema: { body: {
         type: "object", additionalProperties: false,
-        required: ["email", "challengeId", "code", "newPassword", "confirmPassword"],
+        required: ["email", "code", "newPassword", "confirmPassword"],
         properties: {
           email: { type: "string", minLength: 3, maxLength: 254 },
-          challengeId: { type: "string", format: "uuid" },
           code: { type: "string", minLength: 6, maxLength: 6, pattern: "^[0-9]{6}$" },
           newPassword: { type: "string", minLength: 12, maxLength: 128 },
           confirmPassword: { type: "string", minLength: 12, maxLength: 128 }
@@ -2413,7 +2435,7 @@ export async function registerAuthRoutes(
     },
     async (request, reply) => {
       const email = normalizeEmail(request.body.email);
-      const { challengeId, code, newPassword, confirmPassword } = request.body;
+      const { code, newPassword, confirmPassword } = request.body;
       if (!validEmail(email) || !validPassword(newPassword) || newPassword !== confirmPassword) {
         return reply.code(400).send({ error: "Recovery could not be completed. Check the supplied details." });
       }
@@ -2427,17 +2449,20 @@ export async function registerAuthRoutes(
       try {
         await client.query("BEGIN");
         const found = await client.query<{
-          id: string; email: string; code_hash: string; failed_attempts: number; max_attempts: number;
+          owner_id: string; email: string; challenge_id: string; code_hash: string; failed_attempts: number; max_attempts: number;
         }>(
-          `SELECT u.id, u.email, c.code_hash, c.failed_attempts, c.max_attempts
+          `SELECT u.id AS owner_id, u.email, c.id AS challenge_id,
+                  c.code_hash, c.failed_attempts, c.max_attempts
              FROM owner_password_reset_challenges c
              JOIN app_users u ON u.id = c.user_id
              JOIN platform_roles pr ON pr.user_id = u.id
-            WHERE c.id = $1 AND lower(u.email) = $2
+            WHERE lower(u.email) = $1
               AND pr.role = 'master_owner' AND pr.revoked_at IS NULL
               AND c.consumed_at IS NULL AND c.expires_at > now()
+            ORDER BY c.created_at DESC
+            LIMIT 1
             FOR UPDATE OF c, u`,
-          [challengeId, email]
+          [email]
         );
         const challenge = found.rows[0];
         if (!challenge || challenge.failed_attempts >= challenge.max_attempts) {
@@ -2450,20 +2475,20 @@ export async function registerAuthRoutes(
                 SET failed_attempts = failed_attempts + 1,
                     consumed_at = CASE WHEN failed_attempts + 1 >= max_attempts THEN now() ELSE NULL END
               WHERE id = $1`,
-            [challengeId]
+            [challenge.challenge_id]
           );
           await client.query(
             "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'owner.password.otp_failed', 'user', $1, 'denied')",
-            [challenge.id]
+            [challenge.owner_id]
           );
           await client.query("COMMIT");
           return reply.code(400).send({ error: "The verification code is incorrect or expired." });
         }
-        ownerId = challenge.id;
+        ownerId = challenge.owner_id;
         ownerEmail = challenge.email;
         await client.query(
           "UPDATE owner_password_reset_challenges SET consumed_at = now(), verified_at = now() WHERE id = $1",
-          [challengeId]
+          [challenge.challenge_id]
         );
         await client.query(
           `INSERT INTO user_credentials
