@@ -131,13 +131,12 @@ export function registerHttpSecurity(app: FastifyInstance, options: HttpSecurity
     reply.header("X-Frame-Options", "DENY");
     reply.header("Referrer-Policy", "no-referrer");
     reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    reply.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
     if (nodeEnv === "production") {
       reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
 
     const urlPath = request.url.split("?")[0];
-    if (
+    const isApiPath =
       urlPath.startsWith("/health") ||
       urlPath.startsWith("/auth") ||
       urlPath.startsWith("/workspaces") ||
@@ -149,8 +148,16 @@ export function registerHttpSecurity(app: FastifyInstance, options: HttpSecurity
       urlPath.startsWith("/job-applications") ||
       urlPath.startsWith("/finance") ||
       urlPath.startsWith("/owner/finance") ||
-      urlPath.startsWith("/ai")
-    ) {
+      urlPath.startsWith("/ai");
+
+    reply.header(
+      "Content-Security-Policy",
+      isApiPath
+        ? "default-src 'none'; frame-ancestors 'none'"
+        : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    );
+
+    if (isApiPath) {
       reply.header("Cache-Control", "no-store, max-age=0");
       reply.header("Pragma", "no-cache");
     }
