@@ -2418,7 +2418,7 @@ export async function registerAuthRoutes(
     }
   );
 
-  app.post<{ Body: { email: string; challengeId: string; code: string; newPassword: string; confirmPassword: string } }>(
+  app.post<{ Body: { email: string; code: string; newPassword: string; confirmPassword: string } }>(
     "/auth/owner/password/recovery/verify",
     {
       config: { rateLimit: { max: 6, timeWindow: "15 minutes" } },
