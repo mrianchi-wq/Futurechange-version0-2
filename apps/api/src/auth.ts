@@ -2311,6 +2311,217 @@ export async function registerAuthRoutes(
     }
   );
 
+  // Email OTP recovery for the existing Master Owner account. This never enrolls or replaces an owner.
+  app.post<{ Body: { email: string } }>(
+    "/auth/owner/password/recovery/request",
+    {
+      config: { rateLimit: { max: 3, timeWindow: "1 hour" } },
+      schema: { body: {
+        type: "object", additionalProperties: false, required: ["email"],
+        properties: { email: { type: "string", minLength: 3, maxLength: 254 } }
+      } }
+    },
+    async (request, reply) => {
+      const email = normalizeEmail(request.body.email);
+      if (!validEmail(email)) {
+        return reply.code(400).send({ error: "Enter the email address registered to Master Owner." });
+      }
+      if (!contactDelivery.isEmailConfigured()) {
+        return reply.code(503).send({ error: "Email OTP delivery is not configured on the server yet." });
+      }
+      const code = generateOtpCode();
+      const client = await pool.connect();
+      let challengeId: string | null = null;
+      let ownerId: string | null = null;
+      try {
+        await client.query("BEGIN");
+        const owner = await client.query<{ id: string }>(
+          `SELECT u.id
+             FROM app_users u
+             JOIN platform_roles pr ON pr.user_id = u.id
+            WHERE lower(u.email) = $1
+              AND pr.role = 'master_owner'
+              AND pr.revoked_at IS NULL
+            LIMIT 1
+            FOR UPDATE OF u`,
+          [email]
+        );
+        ownerId = owner.rows[0]?.id ?? null;
+        if (ownerId) {
+          await client.query(
+            `UPDATE owner_password_reset_challenges
+                SET consumed_at = now()
+              WHERE user_id = $1 AND consumed_at IS NULL`,
+            [ownerId]
+          );
+          const inserted = await client.query<{ id: string }>(
+            `INSERT INTO owner_password_reset_challenges (user_id, code_hash, expires_at)
+             VALUES ($1, $2, now() + interval '10 minutes')
+             RETURNING id`,
+            [ownerId, digest(code)]
+          );
+          challengeId = inserted.rows[0].id;
+          await client.query(
+            "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'owner.password.otp_requested', 'user', $1, 'success')",
+            [ownerId]
+          );
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+        throw error;
+      } finally {
+        client.release();
+      }
+      if (ownerId && challengeId) {
+        try {
+          await contactDelivery.sendEmailVerification({
+            to: email, code, purpose: "master_owner_password_recovery"
+          });
+        } catch {
+          await pool.query(
+            "UPDATE owner_password_reset_challenges SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL",
+            [challengeId]
+          );
+          return reply.code(503).send({ error: "The email provider could not deliver the OTP. Please try again later." });
+        }
+      }
+      // Same response for unknown and known addresses to avoid account enumeration.
+      return reply.send({
+        sent: true,
+        message: "If this address belongs to the existing Master Owner account, a verification code has been sent.",
+        expiresInSeconds: OWNER_IDENTITY_CHALLENGE_TTL_SECONDS
+      });
+    }
+  );
+
+  app.post<{ Body: { email: string; challengeId: string; code: string; newPassword: string; confirmPassword: string } }>(
+    "/auth/owner/password/recovery/verify",
+    {
+      config: { rateLimit: { max: 6, timeWindow: "15 minutes" } },
+      schema: { body: {
+        type: "object", additionalProperties: false,
+        required: ["email", "challengeId", "code", "newPassword", "confirmPassword"],
+        properties: {
+          email: { type: "string", minLength: 3, maxLength: 254 },
+          challengeId: { type: "string", format: "uuid" },
+          code: { type: "string", minLength: 6, maxLength: 6, pattern: "^[0-9]{6}$" },
+          newPassword: { type: "string", minLength: 12, maxLength: 128 },
+          confirmPassword: { type: "string", minLength: 12, maxLength: 128 }
+        }
+      } }
+    },
+    async (request, reply) => {
+      const email = normalizeEmail(request.body.email);
+      const { challengeId, code, newPassword, confirmPassword } = request.body;
+      if (!validEmail(email) || !validPassword(newPassword) || newPassword !== confirmPassword) {
+        return reply.code(400).send({ error: "Recovery could not be completed. Check the supplied details." });
+      }
+      const replacementSessionToken = randomBytes(32).toString("base64url");
+      const replacementPasswordHash = await argon2.hash(newPassword, {
+        type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1
+      });
+      const client = await pool.connect();
+      let ownerId: string | null = null;
+      let ownerEmail: string | null = null;
+      try {
+        await client.query("BEGIN");
+        const found = await client.query<{
+          id: string; email: string; code_hash: string; failed_attempts: number; max_attempts: number;
+        }>(
+          `SELECT u.id, u.email, c.code_hash, c.failed_attempts, c.max_attempts
+             FROM owner_password_reset_challenges c
+             JOIN app_users u ON u.id = c.user_id
+             JOIN platform_roles pr ON pr.user_id = u.id
+            WHERE c.id = $1 AND lower(u.email) = $2
+              AND pr.role = 'master_owner' AND pr.revoked_at IS NULL
+              AND c.consumed_at IS NULL AND c.expires_at > now()
+            FOR UPDATE OF c, u`,
+          [challengeId, email]
+        );
+        const challenge = found.rows[0];
+        if (!challenge || challenge.failed_attempts >= challenge.max_attempts) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "The verification code is invalid or expired. Request a new code." });
+        }
+        if (!digestMatches(code, challenge.code_hash)) {
+          await client.query(
+            `UPDATE owner_password_reset_challenges
+                SET failed_attempts = failed_attempts + 1,
+                    consumed_at = CASE WHEN failed_attempts + 1 >= max_attempts THEN now() ELSE NULL END
+              WHERE id = $1`,
+            [challengeId]
+          );
+          await client.query(
+            "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'owner.password.otp_failed', 'user', $1, 'denied')",
+            [challenge.id]
+          );
+          await client.query("COMMIT");
+          return reply.code(400).send({ error: "The verification code is incorrect or expired." });
+        }
+        ownerId = challenge.id;
+        ownerEmail = challenge.email;
+        await client.query(
+          "UPDATE owner_password_reset_challenges SET consumed_at = now(), verified_at = now() WHERE id = $1",
+          [challengeId]
+        );
+        await client.query(
+          `INSERT INTO user_credentials
+             (user_id, password_hash, password_changed_at, password_version, failed_login_count, locked_until, updated_at)
+           VALUES ($1, $2, now(), 1, 0, NULL, now())
+           ON CONFLICT (user_id) DO UPDATE
+             SET password_hash = EXCLUDED.password_hash,
+                 password_changed_at = now(),
+                 password_version = user_credentials.password_version + 1,
+                 failed_login_count = 0, locked_until = NULL, updated_at = now()`,
+          [ownerId, replacementPasswordHash]
+        );
+        await client.query(
+          "UPDATE owner_password_reset_challenges SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL",
+          [ownerId]
+        );
+        await client.query(
+          "UPDATE owner_password_recovery_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
+          [ownerId]
+        );
+        await client.query(
+          "UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+          [ownerId]
+        );
+        await client.query("DELETE FROM owner_action_grants WHERE user_id = $1", [ownerId]);
+        await client.query(
+          "INSERT INTO auth_sessions (user_id, token_hash, expires_at, user_agent) VALUES ($1, $2, now() + interval '8 hours', $3)",
+          [ownerId, digest(replacementSessionToken), sanitizeUserAgent(request.headers["user-agent"])]
+        );
+        await client.query(
+          "INSERT INTO audit_events (actor_user_id, action, target_type, target_id, outcome) VALUES ($1, 'owner.password.recovered_by_email_otp', 'user', $1, 'success')",
+          [ownerId]
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+        throw error;
+      } finally {
+        client.release();
+      }
+      if (!ownerId || !ownerEmail) {
+        return reply.code(400).send({ error: "Recovery could not be completed. Check the supplied details." });
+      }
+      setSessionCookie(reply, replacementSessionToken);
+      clearOwnerActionCookie(reply);
+      try {
+        await contactDelivery.sendEmailSecurityNotice({
+          to: ownerEmail,
+          subject: "FutureChange Master Owner password changed",
+          eventSummary: "Your Master Owner password was reset after email OTP verification. All previous sessions were revoked."
+        });
+      } catch {
+        // Password reset is committed; delivery failure must not undo account recovery.
+      }
+      return reply.send({ recovered: true, sessionsRevoked: true });
+    }
+  );
+
   app.post<{ Body: OwnerPasswordRecoveryBody }>(
     "/auth/owner/password/recover",
     {
