@@ -308,7 +308,7 @@ export async function registerAuthRoutes(
             FROM app_users u
             JOIN platform_roles pr ON pr.user_id = u.id
            WHERE pr.role = 'master_owner' AND pr.revoked_at IS NULL
-           ORDER BY pr.created_at ASC
+           ORDER BY pr.granted_at ASC
            LIMIT 1) AS owner_email`
     );
     const ownerEnrolled = Boolean(existing.rows[0]?.enrolled);
